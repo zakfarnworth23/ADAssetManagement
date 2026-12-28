@@ -100,6 +100,11 @@ if (-not (Get-Website | Where-Object Name -eq $SiteName)) {
     New-Website -Name $SiteName -PhysicalPath $Folder -ApplicationPool $SiteName -HostHeader $HostName -Port 443 -Ssl -SslFlags 1 | Out-Null
 }
 Set-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $SiteName -Filter 'system.webServer/security/authentication/anonymousAuthentication' -Name userName -Value ''
+# A new IIS does not let a site's own web.config choose what handles its requests. Allow it for
+# this site only: every other site stays as strict as it was.
+foreach ($section in 'handlers', 'httpPlatform') {
+    Invoke-Checked "$env:SystemRoot\System32\inetsrv\appcmd.exe" @('unlock', 'config', $SiteName, "/section:system.webServer/$section", '/commit:apphost')
+}
 $binding = Get-WebBinding -Name $SiteName -Protocol https -HostHeader $HostName
 if (-not $binding) {
     New-WebBinding -Name $SiteName -Protocol https -HostHeader $HostName -Port 443 -SslFlags 1

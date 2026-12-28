@@ -52,7 +52,15 @@ $global:digest = "sha256:$('0' * 64)"
 $refused = try { $command | Invoke-Expression; '' } catch { "$_" }
 Assert ($refused -match 'does not match' -and -not (Test-Path $folder)) 'a changed download is refused, and nothing is installed'
 $global:digest = $digest
+# GitHub's servers come with IIS loosened. Make this one as strict as a new Windows Server.
+$appcmd = "$env:SystemRoot\System32\inetsrv\appcmd.exe"
+Install-WindowsFeature Web-Server, Web-Mgmt-Console, Web-Scripting-Tools | Out-Null
+& $appcmd lock config /section:system.webServer/handlers /commit:apphost
 $command | Invoke-Expression
+[xml]$iis = Get-Content "$env:SystemRoot\System32\inetsrv\config\applicationHost.config" -Raw
+$unlocked = @($iis.configuration.location | Where-Object { $_.overrideMode -eq 'Allow' -and $_.'system.webServer'.handlers -ne $null } | ForEach-Object { "[$($_.path)]" })
+Write-Host "Handlers may be changed by: $($unlocked -join ' ')"
+Assert (($unlocked -join '') -eq '[AssetDesk]') 'only this site may choose its handler, and other sites stay locked'
 Assert (-not (Get-ChildItem $env:ProgramFiles -Filter 'AssetDeskSetup-*')) 'the installer cleans up after itself'
 Assert ((& "$folder\node\node.exe" -p "require('tls').getCACertificates('system').some(c => new (require('crypto').X509Certificate)(c).fingerprint.replaceAll(':', '') === '$($certificate.Thumbprint)')") -eq 'true') 'the app trusts the certificates that Windows trusts'
 
