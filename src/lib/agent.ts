@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { all, audit, getSetting, one, write, type Actor } from './db.ts';
+import { all, audit, getSetting, one, write, type Actor, type Statement, type Value } from './db.ts';
 import { FormError } from './assets.ts';
 import { remoteControlHost } from './env.ts';
 
@@ -37,7 +37,7 @@ export async function createAgentToken(actor: Actor) {
   await write([
     putSetting('agent_token', hash(token).toString('hex')),
     // The next agent to report decides the domain again.
-    `DELETE FROM settings WHERE key = 'agent_domain'`,
+    { sql: `DELETE FROM settings WHERE key = 'agent_domain'` },
     audit(actor, 'Created a new agent token'),
   ]);
   return token;
@@ -121,37 +121,45 @@ export async function saveReport(report: Row) {
   };
 
   await write([
-    'UPDATE people SET active = 0 WHERE guid IS NOT NULL',
-    'UPDATE computers SET active = 0',
-    upsert('people', ['guid', 'username', 'name', 'email', 'department', 'title', 'active'], people),
-    upsert('computers', ['guid', 'name', 'dns', 'os', 'last_logon', 'active'], computers),
+    { sql: 'UPDATE people SET active = 0 WHERE guid IS NOT NULL' },
+    { sql: 'UPDATE computers SET active = 0' },
+    ...upsert('people', ['guid', 'username', 'name', 'email', 'department', 'title', 'active'], people),
+    ...upsert('computers', ['guid', 'name', 'dns', 'os', 'last_logon', 'active'], computers),
     putSetting('agent_domain', domain),
     putSetting('agent_status', JSON.stringify(status)),
   ]);
   return status;
 }
 
-/** Save every row in one statement, because the database is a network call away. */
-const upsert = (table: 'people' | 'computers', columns: string[], values: object[]) => ({
-  sql: `INSERT INTO ${table} (${columns.join(', ')})
-        SELECT ${columns.map((c) => `value ->> '${c}'`).join(', ')} FROM json_each(?) WHERE true
-        ON CONFLICT(guid) DO UPDATE SET ${columns.slice(1).map((c) => `${c} = excluded.${c}`).join(', ')}`,
-  args: [JSON.stringify(values)],
-});
+/** Save many rows in each statement, because the database is a network call away. */
+function upsert(table: 'people' | 'computers', columns: string[], values: Record<string, Value>[]): Statement[] {
+  // One statement can't change the same row twice.
+  const rows = [...new Map(values.map((row) => [row.guid, row])).values()];
+  const size = 500;
+  return Array.from({ length: Math.ceil(rows.length / size) }, (_, i) => {
+    const part = rows.slice(i * size, (i + 1) * size);
+    return {
+      sql: `INSERT INTO ${table} (${columns.join(', ')})
+            VALUES ${part.map(() => `(${columns.map(() => '?').join(', ')})`).join(', ')}
+            ON CONFLICT(guid) DO UPDATE SET ${columns.slice(1).map((c) => `${c} = excluded.${c}`).join(', ')}`,
+      args: part.flatMap((row) => columns.map((c) => row[c])),
+    };
+  });
+}
 
-const select = `SELECT c.*, a.tag FROM computers c LEFT JOIN assets a ON a.hostname = c.name`;
+const select = `SELECT c.*, a.tag FROM computers c LEFT JOIN assets a ON lower(a.hostname) = lower(c.name)`;
 
 export async function listComputers(q: string, unregistered: boolean) {
   const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
   return all<Computer>(
-    `${select} WHERE c.active = 1 AND (c.name LIKE ? ESCAPE '\\' OR c.os LIKE ? ESCAPE '\\')
+    `${select} WHERE c.active = 1 AND (lower(c.name) LIKE lower(?) ESCAPE '\\' OR lower(c.os) LIKE lower(?) ESCAPE '\\')
      ${unregistered ? 'AND a.id IS NULL' : ''} ORDER BY c.name LIMIT 500`,
     [like, like],
   );
 }
 
 export const computerNamed = (name: string | null) =>
-  name ? one<Computer>(`${select} WHERE c.active = 1 AND c.name = ?`, [name]) : Promise.resolve(undefined);
+  name ? one<Computer>(`${select} WHERE c.active = 1 AND lower(c.name) = lower(?)`, [name]) : Promise.resolve(undefined);
 
 /**
  * An RDP file for technicians on a Mac, where nothing can join a live session. It opens the
@@ -176,11 +184,12 @@ const macFile = (host: string) =>
   ].join('\r\n');
 
 /** Record the request, then return what opens the helper: a link on Windows, an RDP file on a Mac. */
-export async function startRemoteControl(id: number, mac: boolean, actor: Actor) {
+export async function startRemoteControl(id: number | undefined, mac: boolean, actor: Actor) {
   const host = remoteControlHost();
   if (mac && !host) throw new FormError('Remote control from a Mac is not set up yet. Ask your administrator to set REMOTE_CONTROL_HOST.');
+  if (!id) throw new FormError('Choose a computer.');
   const computer = await one<Computer & { asset_id: number | null }>(
-    `SELECT c.*, a.tag, a.id AS asset_id FROM computers c LEFT JOIN assets a ON a.hostname = c.name
+    `SELECT c.*, a.tag, a.id AS asset_id FROM computers c LEFT JOIN assets a ON lower(a.hostname) = lower(c.name)
      WHERE c.active = 1 AND c.id = ?`,
     [id],
   );
@@ -191,5 +200,5 @@ export async function startRemoteControl(id: number, mac: boolean, actor: Actor)
 
 export const countUnregistered = async () =>
   (await one<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM computers c LEFT JOIN assets a ON a.hostname = c.name WHERE c.active = 1 AND a.id IS NULL`,
+    `SELECT CAST(COUNT(*) AS INTEGER) AS n FROM computers c LEFT JOIN assets a ON lower(a.hostname) = lower(c.name) WHERE c.active = 1 AND a.id IS NULL`,
   ))!.n;

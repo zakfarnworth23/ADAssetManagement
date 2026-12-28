@@ -143,7 +143,7 @@ if (/^[\w.-]+\/[\w.-]+$/.test(repository)) {
     'repository-name': 'asset-desk',
     env: 'ORG_NAME',
     envDescription: 'Your organisation’s name. It is printed on labels.',
-    products: JSON.stringify([{ type: 'integration', integrationSlug: 'tursocloud', productSlug: 'database', protocol: 'storage' }]),
+    products: JSON.stringify([{ type: 'integration', integrationSlug: 'supabase', productSlug: 'supabase', protocol: 'storage' }]),
   });
   $('[data-deploy]').href = `https://vercel.com/new/clone?${query}`;
   $('[data-zip]').href = `${source}/archive/refs/heads/prod.zip`;

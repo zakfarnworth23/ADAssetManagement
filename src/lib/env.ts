@@ -20,9 +20,8 @@ export function publicUrl() {
   return new URL(env('PUBLIC_URL', onVercel() && production ? `https://${production}` : ''));
 }
 
-// Vercel's Turso integration sets the TURSO_ names.
-export const databaseUrl = () => env('DATABASE_URL', env('TURSO_DATABASE_URL'));
-export const databaseToken = () => env('DATABASE_AUTH_TOKEN', env('TURSO_AUTH_TOKEN'));
+// Vercel's Supabase integration sets POSTGRES_URL.
+export const databaseUrl = () => env('DATABASE_URL', env('POSTGRES_URL'));
 const isLocal = () => !onVercel() && ['localhost', '127.0.0.1'].includes(publicUrl().hostname);
 
 /** The Windows computer that runs mstsc for technicians on a Mac. Optional. */
@@ -61,10 +60,11 @@ export function configProblems(): string[] {
   }
 
   const database = databaseUrl();
-  if (!database) problems.push('The database is missing. Connect Turso, or set DATABASE_URL.');
-  else if (!database.startsWith('file:')) {
-    if (!/^(libsql|https):\/\//.test(database)) problems.push('DATABASE_URL must be an encrypted libsql:// or https:// address.');
-    if (!databaseToken()) problems.push('DATABASE_AUTH_TOKEN is missing.');
-  } else if (onVercel()) problems.push('DATABASE_URL must be a Turso address. Vercel does not keep files.');
+  if (!database) problems.push('The database is missing. Connect Supabase, or set DATABASE_URL.');
+  else if (database.startsWith('file:')) {
+    if (onVercel()) problems.push('DATABASE_URL must be a Postgres address. Vercel does not keep files.');
+  } else if (!/^postgres(ql)?:\/\//.test(database) || !URL.canParse(database)) {
+    problems.push('DATABASE_URL must be a postgresql:// address, or file: on your own server.');
+  }
   return problems;
 }

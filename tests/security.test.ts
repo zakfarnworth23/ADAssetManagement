@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import { createClient } from '@libsql/client';
+import pg from 'pg';
 
 const TENANT = randomUUID();
 const CLIENT = randomUUID();
@@ -18,7 +19,17 @@ const APP = 'http://localhost:4871';
 const IDP = 'https://localhost:4872';
 const iis = process.env.TEST_BUILD === 'iis';
 const folder = mkdtempSync(join(tmpdir(), 'asset-desk-'));
-const databaseUrl = `file:${join(folder, 'test.db')}`;
+// Set TEST_POSTGRES to an empty local Postgres database to test with that instead of SQLite.
+const postgres = process.env.TEST_POSTGRES;
+const databaseUrl = postgres ?? `file:${join(folder, 'test.db')}`;
+const pool = postgres ? new pg.Pool({ connectionString: postgres, options: '-c search_path=asset_desk' }) : undefined;
+const sqlite = postgres ? undefined : createClient({ url: databaseUrl });
+const db = {
+  async execute(sql: string, args: (string | number)[] = []) {
+    if (pool) return (await pool.query(sql.replace('?', '$1'), args)).rows;
+    return (await sqlite!.execute({ sql, args })).rows as Record<string, unknown>[];
+  },
+};
 const children: ChildProcess[] = [];
 
 // --- A stand-in for Entra ID ---
@@ -112,7 +123,7 @@ const entra = { ENTRA_TENANT_ID: TENANT, ENTRA_CLIENT_ID: CLIENT, ENTRA_CLIENT_S
 
 const vercel = {
   ...entra, PUBLIC_URL: '', VERCEL: '1', VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'new.example',
-  DATABASE_URL: '', TURSO_DATABASE_URL: 'libsql://database.example', TURSO_AUTH_TOKEN: 'database-secret',
+  DATABASE_URL: '', POSTGRES_URL: 'postgres://user:database-secret@localhost:1/none',
 };
 
 before(async () => {
@@ -129,9 +140,10 @@ before(async () => {
     startApp(4879, vercel),
   ]);
 });
-after(() => {
+after(async () => {
   for (const child of children) child.kill();
   idp.close();
+  await pool?.end();
   rmSync(folder, { recursive: true });
 });
 
@@ -162,9 +174,8 @@ test('a forged session cookie is refused', async () => {
   const stranger = new Browser();
   stranger.cookies.set('session', 'A'.repeat(43));
   assert.equal((await stranger.get('/')).status, 302);
-  const db = createClient({ url: databaseUrl });
   await as('Admin');
-  const { rows } = await db.execute('SELECT id_hash FROM sessions');
+  const rows = await db.execute('SELECT id_hash FROM sessions');
   stranger.cookies.set('session', String(rows[0].id_hash));
   assert.equal((await stranger.get('/')).status, 302, 'a value copied from the database is not a session');
 });
@@ -234,17 +245,16 @@ test('other websites cannot submit forms or use another address', async () => {
 });
 
 test('signing out, idling and "sign everyone out" end sessions at once', async () => {
-  const db = createClient({ url: databaseUrl });
   const one = await as('Viewer');
   const copy = new Browser();
   copy.cookies = new Map(one.cookies);
   assert.match((await one.post('/logout')).location, /oauth2\/v2\.0\/logout/);
   assert.equal((await copy.get('/')).status, 302);
   const idle = await as('Viewer');
-  await db.execute({ sql: 'UPDATE sessions SET seen_at = ?', args: [Date.now() - 61 * 60_000] });
+  await db.execute('UPDATE sessions SET seen_at = ?', [Date.now() - 61 * 60_000]);
   assert.equal((await idle.get('/')).status, 302);
   const old = await as('Viewer');
-  await db.execute({ sql: 'UPDATE sessions SET expires_at = ?', args: [Date.now() - 1] });
+  await db.execute('UPDATE sessions SET expires_at = ?', [Date.now() - 1]);
   assert.equal((await old.get('/')).status, 302);
   const other = await as('Technician');
   await (await as('Admin')).post('/audit');
@@ -303,8 +313,7 @@ test('assets, remote control, hostile text and the audit log', async () => {
   assert.equal((await technician.get(`/assets?q=${encodeURIComponent("' OR 1=1--")}`)).body.includes('No assets match'), true);
 
   const remote = (computer: number) => technician.post('/api/remote', JSON.stringify({ computer }), { 'Content-Type': 'application/json' });
-  const db = createClient({ url: databaseUrl });
-  const { rows } = await db.execute('SELECT id, name FROM computers WHERE active = 1 ORDER BY name');
+  const rows = await db.execute('SELECT id, name FROM computers WHERE active = 1 ORDER BY name');
   assert.equal(JSON.parse((await remote(Number(rows[0].id))).body).link, 'assetdesk-remote://connect/pc-01.school.example');
   assert.equal((await remote(Number(rows[1].id))).status, 400, 'a computer outside the domain is refused');
 
@@ -321,14 +330,13 @@ test('assets, remote control, hostile text and the audit log', async () => {
 });
 
 test('the audit log records an address the visitor cannot choose', async () => {
-  const db = createClient({ url: databaseUrl });
   const signInFrom = async (port: number) => {
     const browser = new Browser(port);
     const start = new URL((await browser.get('/auth/start')).location);
     challenge = start.searchParams.get('code_challenge')!;
     claims = { nonce: start.searchParams.get('nonce'), name: 'Address', roles: ['Viewer'] };
     await browser.get(`/auth/callback?code=abc&state=${start.searchParams.get('state')}`, { 'X-Forwarded-For': '6.6.6.6, 10.0.0.9:51234' });
-    return (await db.execute("SELECT ip FROM audit WHERE actor = 'Address' ORDER BY id DESC LIMIT 1")).rows[0].ip;
+    return (await db.execute("SELECT ip FROM audit WHERE actor = 'Address' ORDER BY id DESC LIMIT 1"))[0].ip;
   };
   assert.match(String(await signInFrom(4871)), /127\.0\.0\.1/);
   if (!iis) return; // Vercel sets this header itself.
@@ -351,4 +359,44 @@ test('a new Vercel deployment stays closed until it is set up, and says what is 
   const ready = new Browser(4879);
   assert.match((await ready.get('/', { Host: 'new.example' })).location, /^\/login/);
   assert.equal((await ready.get('/', { Host: 'evil.example' })).status, 421);
+});
+
+test('strange numbers and characters do not break pages', async () => {
+  const admin = await as('Admin');
+  for (const page of ['/audit?before=99999999999999999999', '/audit?before=-1', '/audit?before=x', '/assets?page=99999999999999999999',
+    '/assets?page=2147483647', '/assets?q=%00', '/assets?q=%25_%5C', '/assets?status=x&category=x&show=x', '/labels?tag=%00',
+    '/scan?code=%00%25', '/scan?code=/assets/%25E0%25A4%25A', '/api/people?q=%00%00%00']) {
+    const { status } = await admin.get(page);
+    assert.ok(status < 400, `${page} gave ${status}`);
+  }
+  for (const computer of [1e20, -1, 1.5, null, {}, 'x']) {
+    const answer = await admin.post('/api/remote', JSON.stringify({ computer }), { 'Content-Type': 'application/json' });
+    assert.equal(answer.status, 400, JSON.stringify(computer));
+  }
+});
+
+test('two people changing one asset at once cannot both succeed', async () => {
+  const technician = await as('Technician');
+  const added = await technician.post('/assets/new', 'name=Shared&category=Tablet');
+  const answers = await Promise.all(['repair', 'lost', 'retired', 'repair', 'lost'].map((status) => technician.post(added.location, `status=${status}`)));
+  const saved = answers.filter((a) => a.status === 303).length;
+  const rows = await db.execute("SELECT a.status FROM assets a JOIN audit e ON e.asset_id = a.id WHERE a.name = 'Shared' AND e.detail LIKE 'Status:%'");
+  assert.equal(rows.length, saved, 'the history matches what was saved');
+  const tags = await Promise.all(Array.from({ length: 4 }, () => technician.post('/assets/new', 'name=Many&category=Tablet&quantity=3')));
+  assert.ok(tags.every((a) => a.status === 303));
+  assert.equal(new Set((await db.execute("SELECT tag FROM assets WHERE name = 'Many'")).map((r) => r.tag)).size, 12);
+});
+
+test('Postgres tables are closed to the web API that Supabase publishes', { skip: !postgres }, async () => {
+  const open = await db.execute("SELECT relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'asset_desk' AND relkind = 'r' AND NOT relrowsecurity");
+  assert.deepEqual(open, []);
+  assert.deepEqual(await db.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'"), []);
+  // "anon" is the role Supabase gives to anyone on the internet.
+  const client = await pool!.connect();
+  await client.query('SET ROLE anon');
+  await assert.rejects(client.query('SELECT * FROM asset_desk.people'), /permission denied/);
+  await client.query('RESET ROLE; GRANT USAGE ON SCHEMA asset_desk TO anon; GRANT SELECT ON asset_desk.people TO anon; SET ROLE anon');
+  assert.equal((await client.query('SELECT * FROM asset_desk.people')).rows.length, 0, 'closed even if someone grants access by mistake');
+  await client.query('RESET ROLE; REVOKE ALL ON asset_desk.people FROM anon; REVOKE ALL ON SCHEMA asset_desk FROM anon');
+  client.release();
 });

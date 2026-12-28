@@ -16,6 +16,10 @@
   token can only deliver a report, and works for one domain.
 - **Remote control uses the technician's own Windows rights.** The app holds no
   Windows password. The helper opens only computers in your domain.
+- **A private database.** Supabase publishes its `public` schema through a web API. These
+  tables are in a schema of their own that it does not publish, with row level security
+  on and no rules that let anyone in. The connection is encrypted, and Supabase's
+  certificate is checked.
 - **An audit log** the app cannot change or delete.
 
 `npm test` attacks the finished build to check these.
@@ -24,11 +28,11 @@
 
 - Removing someone's role takes effect at their next sign-in, up to eight hours
   later. To cut them off now, use **Audit log > Sign everyone out**.
-- Anyone with the Turso, Vercel or GitHub accounts, or admin rights on an IIS server, controls the app and can alter
+- Anyone with the Supabase, Vercel or GitHub accounts, or admin rights on an IIS server, controls the app and can alter
   its data, audit log included. Use MFA and few owners.
 - The audit log records that remote control was *requested*. Windows event logs show
   what happened next.
-- Names of staff and pupils are stored with Vercel and Turso, or on your server if you use IIS. Do a data protection
+- Names of staff and pupils are stored with Vercel and Supabase, or on your server if you use IIS. Do a data protection
   impact assessment and check their agreements first.
 - Back up the database, and update packages (`npm outdated`, `npm audit`) regularly.
 - Have it independently tested before relying on it for real data.

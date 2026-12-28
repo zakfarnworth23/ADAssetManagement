@@ -24,11 +24,13 @@
     "@libsql/client": "^0.18.0",
     "astro": "^7.5.3",
     "bwip-js": "^4.11.4",
-    "openid-client": "^6.9.1"
+    "openid-client": "^6.9.1",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
     "typescript": "^5.9.3"
   }
 }

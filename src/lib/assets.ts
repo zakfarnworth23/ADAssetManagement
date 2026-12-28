@@ -1,5 +1,4 @@
-import type { InStatement, InValue } from '@libsql/client';
-import { all, audit, one, write, type Actor } from './db.ts';
+import { all, audit, ConflictError, one, write, type Actor, type Statement, type Value } from './db.ts';
 import { assetPrefix } from './env.ts';
 
 export const categories = [
@@ -73,10 +72,10 @@ export interface Filters {
 
 function where(filters: Filters) {
   const parts: string[] = [];
-  const args: InValue[] = [];
+  const args: Value[] = [];
   if (filters.q) {
     const columns = ['a.tag', 'a.name', 'a.serial', 'a.hostname', 'a.manufacturer', 'a.model', 'a.location', 'p.name', 'p.username'];
-    parts.push(`(${columns.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(' OR ')})`);
+    parts.push(`(${columns.map((c) => `lower(${c}) LIKE lower(?) ESCAPE '\\'`).join(' OR ')})`);
     args.push(...columns.map(() => like(filters.q!)));
   }
   if (filters.status) (parts.push('a.status = ?'), args.push(filters.status));
@@ -90,7 +89,7 @@ function where(filters: Filters) {
   return { sql: parts.length ? ` WHERE ${parts.join(' AND ')}` : '', args };
 }
 
-export async function listAssets(filters: Filters = {}, limit = -1, offset = 0) {
+export async function listAssets(filters: Filters = {}, limit = 1_000_000, offset = 0) {
   const { sql, args } = where(filters);
   return all<Asset>(`${select}${sql} ORDER BY a.tag LIMIT ? OFFSET ?`, [...args, limit, offset]);
 }
@@ -98,19 +97,17 @@ export async function listAssets(filters: Filters = {}, limit = -1, offset = 0) 
 export async function countAssets(filters: Filters = {}) {
   const { sql, args } = where(filters);
   const row = await one<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM assets a LEFT JOIN people p ON p.id = a.holder_id${sql}`,
+    `SELECT CAST(COUNT(*) AS INTEGER) AS n FROM assets a LEFT JOIN people p ON p.id = a.holder_id${sql}`,
     args,
   );
   return row!.n;
 }
 
-export const getAsset = (tag: string) => one<Asset>(`${select} WHERE a.tag = ?`, [tag]);
+export const getAsset = (tag: string) => one<Asset>(`${select} WHERE lower(a.tag) = lower(?)`, [tag]);
 
 export async function assetsByTag(tags: string[]) {
   if (!tags.length) return [];
-  return all<Asset>(`${select} WHERE a.tag IN (SELECT value FROM json_each(?)) ORDER BY a.tag`, [
-    JSON.stringify(tags.map((t) => t.toUpperCase())),
-  ]);
+  return all<Asset>(`${select} WHERE lower(a.tag) IN (${tags.map(() => 'lower(?)').join(', ')}) ORDER BY a.tag`, tags);
 }
 
 /** Find what was scanned: a QR code address, an asset tag, or a serial number. */
@@ -127,7 +124,7 @@ export async function findScanned(scanned: string) {
   }
   const byTag = await getAsset(tag);
   if (byTag) return byTag;
-  const bySerial = await all<Asset>(`${select} WHERE a.serial = ? COLLATE NOCASE LIMIT 2`, [text]);
+  const bySerial = await all<Asset>(`${select} WHERE lower(a.serial) = lower(?) LIMIT 2`, [text]);
   return bySerial.length === 1 ? bySerial[0] : undefined;
 }
 
@@ -147,7 +144,7 @@ const columns = [
   'supplier', 'purchase_date', 'cost', 'warranty_until', 'notes',
 ] as const;
 
-function readFields(form: FormData): Record<(typeof columns)[number], InValue> {
+function readFields(form: FormData): Record<(typeof columns)[number], Value> {
   const name = text(form, 'name');
   if (!name) throw new FormError('Enter a name for the asset.');
   const category = text(form, 'category') ?? '';
@@ -172,16 +169,18 @@ function readFields(form: FormData): Record<(typeof columns)[number], InValue> {
 
 async function nextNumber(prefix: string) {
   const row = await one<{ n: number | null }>(
-    `SELECT MAX(CAST(SUBSTR(tag, ?) AS INTEGER)) AS n FROM assets
-     WHERE SUBSTR(tag, 1, ?) = ? COLLATE NOCASE AND SUBSTR(tag, ?) NOT GLOB '*[^0-9]*'`,
-    [prefix.length + 1, prefix.length, prefix, prefix.length + 1],
+    `SELECT MAX(CASE WHEN length(tag) BETWEEN ? AND ? AND ltrim(substr(tag, ?), '0123456789') = ''
+                THEN CAST(substr(tag, ?) AS INTEGER) END) AS n
+     FROM assets WHERE lower(substr(tag, 1, ?)) = lower(?)`,
+    // Longer numbers than nine digits were typed by hand, and are not part of the sequence.
+    [prefix.length + 1, prefix.length + 9, prefix.length + 1, prefix.length + 1, prefix.length, prefix],
   );
   return (row?.n ?? 0) + 1;
 }
 
 const isDuplicate = (error: unknown, column: 'tag' | 'hostname') =>
-  String(error).includes(`UNIQUE constraint failed: assets.${column}`);
-const hostnameTaken = (name: InValue) => new FormError(`Another asset already has the computer name ${name}.`);
+  new RegExp(`unique constraint.*assets_${column}\\b`, 'i').test(String(error));
+const hostnameTaken = (name: Value) => new FormError(`Another asset already has the computer name ${name}.`);
 
 /** Create one asset, or several identical ones with consecutive tags. Returns the tags. */
 export async function createAssets(form: FormData, actor: Actor): Promise<string[]> {
@@ -208,7 +207,7 @@ export async function createAssets(form: FormData, actor: Actor): Promise<string
       : Array.from({ length: quantity }, (_, i) => prefix + String(first + i).padStart(5, '0'));
     try {
       await write(
-        tags.flatMap((tag): InStatement[] => [
+        tags.flatMap((tag): Statement[] => [
           {
             sql: `INSERT INTO assets (tag, ${columns.join(', ')}) VALUES (?${', ?'.repeat(columns.length)})`,
             args: [tag, ...columns.map((c) => fields[c])],
@@ -233,7 +232,7 @@ export async function updateAsset(asset: Asset, form: FormData, actor: Actor) {
   const fields = readFields(form);
   const changed = columns.filter((c) => fields[c] !== asset[c]);
   if (!changed.length) return;
-  const statements: InStatement[] = [
+  const statements: Statement[] = [
     {
       sql: `UPDATE assets SET ${changed.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`,
       args: [...changed.map((c) => fields[c]), asset.id],
@@ -259,19 +258,20 @@ async function transition(
   actor: Actor,
   detail: string,
 ) {
-  const results = await write([
-    {
-      sql: `INSERT INTO audit (asset_id, actor, ip, detail)
-            SELECT id, ?, ?, ? FROM assets WHERE id = ? AND status = ? AND holder_id IS ?`,
-      args: [actor.name, actor.ip, detail, asset.id, asset.status, asset.holder_id],
-    },
-    {
-      sql: `UPDATE assets SET status = ?, holder_id = ?, due_at = ?
-            WHERE id = ? AND status = ? AND holder_id IS ?`,
-      args: [next.status, next.holder, next.due, asset.id, asset.status, asset.holder_id],
-    },
-  ]);
-  if (!results[1].rowsAffected) throw new FormError('Someone else just changed this asset. Check it and try again.');
+  try {
+    await write([
+      {
+        sql: `UPDATE assets SET status = ?, holder_id = ?, due_at = ?
+              WHERE id = ? AND status = ? AND holder_id IS NOT DISTINCT FROM ?`,
+        args: [next.status, next.holder, next.due, asset.id, asset.status, asset.holder_id],
+        mustChange: true,
+      },
+      audit(actor, detail, asset.id),
+    ]);
+  } catch (error) {
+    if (!(error instanceof ConflictError)) throw error;
+    throw new FormError('Someone else just changed this asset. Check it and try again.');
+  }
 }
 
 export async function assignAsset(asset: Asset, form: FormData, actor: Actor) {
@@ -282,7 +282,7 @@ export async function assignAsset(asset: Asset, form: FormData, actor: Actor) {
   if (due && due < today()) throw new FormError('The return date is in the past.');
   const username = typed.match(/\(([^()]+)\)$/)?.[1] ?? typed;
   const matches = await all<Person>(
-    `SELECT * FROM people WHERE active = 1 AND (username = ? COLLATE NOCASE OR name = ? COLLATE NOCASE)`,
+    `SELECT * FROM people WHERE active = 1 AND (lower(username) = lower(?) OR lower(name) = lower(?))`,
     [username, typed],
   );
   if (!matches.length) throw new FormError(`No active person matches “${typed}”.`);
@@ -312,13 +312,13 @@ export const findPeople = (q: string) => {
   const match = like(q);
   return all<Pick<Person, 'name' | 'username' | 'department'>>(
     `SELECT name, username, department FROM people
-     WHERE active = 1 AND (name LIKE ? ESCAPE '\\' OR username LIKE ? ESCAPE '\\') ORDER BY name LIMIT 10`,
+     WHERE active = 1 AND (lower(name) LIKE lower(?) ESCAPE '\\' OR lower(username) LIKE lower(?) ESCAPE '\\') ORDER BY name LIMIT 10`,
     [match, match],
   );
 };
 
 export const statusCounts = () =>
-  all<{ status: Status; n: number }>('SELECT status, COUNT(*) AS n FROM assets GROUP BY status');
+  all<{ status: Status; n: number }>('SELECT status, CAST(COUNT(*) AS INTEGER) AS n FROM assets GROUP BY status');
 
 export const history = (assetId: number) =>
   all<{ at: string; actor: Actor; detail: string }>(

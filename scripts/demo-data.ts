@@ -1,7 +1,7 @@
 // Fills an empty database with made-up people, computers and assets, for local work or stage.
 import { saveReport } from '../src/lib/agent.ts';
 import { countAssets } from '../src/lib/assets.ts';
-import { audit, write } from '../src/lib/db.ts';
+import { write } from '../src/lib/db.ts';
 import { env } from '../src/lib/env.ts';
 
 if (!env('ENVIRONMENT_NAME')) throw new Error('ENVIRONMENT_NAME is empty, so this looks like the live system. Stopping.');
@@ -36,15 +36,20 @@ const assets: [string, string, string | null, string, string, string | null, str
   ['iPad 10th gen', 'Tablet', null, 'Trolley 2', 'assigned', '26002', day(30)],
   ['Canon EOS 250D', 'Camera', null, 'Media cupboard', 'lost', null, null],
 ];
+const tagOf = (i: number) => `${env('ASSET_PREFIX', 'IT-')}${String(i + 1).padStart(5, '0')}`;
 await write(
   assets.flatMap(([name, category, hostname, location, status, holder, due], i) => [
     {
-      sql: `INSERT INTO assets (id, tag, name, category, hostname, location, serial, status, holder_id, due_at, warranty_until, cost)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT id FROM people WHERE username = ?), ?, ?, 449)`,
-      args: [i + 1, `${env('ASSET_PREFIX', 'IT-')}${String(i + 1).padStart(5, '0')}`, name, category, hostname, location,
+      sql: `INSERT INTO assets (tag, name, category, hostname, location, serial, status, holder_id, due_at, warranty_until, cost)
+            VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT id FROM people WHERE username = ?), ?, ?, 449)`,
+      args: [tagOf(i), name, category, hostname, location,
         `DEMO${1000 + i}`, status, holder, due, day(i * 40 + 20)],
     },
-    audit({ name: 'Demo data', ip: null }, 'Added to the register', i + 1),
+    {
+      sql: `INSERT INTO audit (actor, detail, asset_id) SELECT 'Demo data', 'Added to the register', id FROM assets WHERE tag = ?`,
+      args: [tagOf(i)],
+    },
   ]),
 );
 console.log(`Added ${assets.length} assets, ${people.length} people and ${computers.length} computers.`);
+process.exit();

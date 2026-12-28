@@ -2,13 +2,13 @@
 import Layout from '../layouts/Layout.astro';
 import { showTime } from '../lib/assets.ts';
 import { endAllSessions } from '../lib/auth.ts';
-import { all } from '../lib/db.ts';
+import { all, MAX_ID, toId } from '../lib/db.ts';
 
 if (Astro.request.method === 'POST') {
   await endAllSessions(Astro.locals.user);
   return Astro.redirect('/login', 303);
 }
-const before = Math.floor(Number(Astro.url.searchParams.get('before'))) || Number.MAX_SAFE_INTEGER;
+const before = toId(Astro.url.searchParams.get('before')) ?? MAX_ID;
 const rows = await all<{ id: number; at: string; actor: string; detail: string; ip: string | null; tag: string | null }>(
   `SELECT e.id, e.at, e.actor, e.detail, e.ip, a.tag FROM audit e LEFT JOIN assets a ON a.id = e.asset_id
    WHERE e.id < ? ORDER BY e.id DESC LIMIT 100`,

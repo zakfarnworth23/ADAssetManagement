@@ -30,10 +30,14 @@ In the [Entra admin centre](https://entra.microsoft.com):
 `guide/downloads/New-EntraApp.ps1` does all of this except steps 6 and 7. For stage:
 `.\New-EntraApp.ps1 -Address https://assetmanagement.stage.farnworth.org.uk -Name 'Asset Desk (stage)'`
 
-## 2. Turso
+## 2. Supabase
 
-Create a database in a European region at [turso.tech](https://turso.tech), then
-create a token for that database only. Tables are made on first use.
+In the Vercel project, open **Storage** and create one Supabase database for stage and
+one for prod, in London. Connect the stage one to **Preview** only and the prod one to
+**Production** only. That sets `POSTGRES_URL`. Tables are made on first use.
+
+Supabase pauses free databases after about a week without use, and free plans have no
+backups to restore from. Use a paid plan for prod before you rely on it.
 
 ## 3. Vercel
 
@@ -50,7 +54,6 @@ create a token for that database only. Tables are made on first use.
 | `PUBLIC_URL` | This environment's `https://` address |
 | `ENVIRONMENT_NAME` | `Stage` on stage. Leave it out on prod |
 | `ORG_NAME`, `ASSET_PREFIX` | Printed on labels, such as `My School` and `IT-` |
-| `DATABASE_URL`, `DATABASE_AUTH_TOKEN` | From Turso. The token is secret |
 | `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET` | From Entra ID. The last one is secret |
 
 5. Redeploy. If you see "not set up yet", the function log says what is missing.

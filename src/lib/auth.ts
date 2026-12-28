@@ -75,7 +75,7 @@ export async function endSession(cookies: AstroCookies, user: User) {
 }
 
 export const endAllSessions = (user: User) =>
-  write(['DELETE FROM sessions', audit(user, 'Signed everyone out')]);
+  write([{ sql: 'DELETE FROM sessions' }, audit(user, 'Signed everyone out')]);
 
 // --- Entra ID ---------------------------------------------------------------
 

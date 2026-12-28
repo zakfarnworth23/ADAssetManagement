@@ -2,6 +2,7 @@
 import Layout from '../../layouts/Layout.astro';
 import Status from '../../components/Status.astro';
 import { categories, countAssets, listAssets, statuses } from '../../lib/assets.ts';
+import { toId } from '../../lib/db.ts';
 import { can } from '../../lib/auth.ts';
 
 const PER_PAGE = 50;
@@ -9,7 +10,7 @@ const { user } = Astro.locals;
 const params = Astro.url.searchParams;
 const get = (key: string) => params.get(key)?.trim().slice(0, 200) ?? '';
 const filters = { q: get('q'), status: get('status'), category: get('category'), show: get('show') };
-const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1);
+const page = toId(params.get('page')) ?? 1;
 const [assets, total] = await Promise.all([listAssets(filters, PER_PAGE, (page - 1) * PER_PAGE), countAssets(filters)]);
 const link = (to: number) => {
   const next = new URLSearchParams(params);
