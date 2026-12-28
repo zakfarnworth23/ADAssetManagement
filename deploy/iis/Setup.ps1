@@ -1,4 +1,5 @@
 #Requires -Version 5.1
+#Requires -PSEdition Desktop
 <#
 .SYNOPSIS
   Asks a few questions, then installs or updates Asset Desk on this Windows server.

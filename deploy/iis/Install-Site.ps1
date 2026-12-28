@@ -1,4 +1,5 @@
 #Requires -Version 5.1
+#Requires -PSEdition Desktop
 <#
 .SYNOPSIS
   Installs or updates the Asset Desk website. Setup.ps1 asks the questions, then runs this.

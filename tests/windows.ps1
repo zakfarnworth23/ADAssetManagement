@@ -108,6 +108,17 @@ try {
     $command | Invoke-Expression
     Assert ((Get-Page '/login').Status -eq 200) 'the site still opens after an update'
     Assert ((Get-Content "$folder\.env" -Raw) -eq $settings) 'an update keeps the settings'
+
+    # The same from PowerShell 7, typing the answer for real.
+    (Get-Item "$folder\version.txt").LastWriteTimeUtc = [datetime]'2020-01-01'
+    @"
+function Invoke-RestMethod { [pscustomobject]@{ tag_name = 'v-test'; assets = @([pscustomobject]@{ name = 'AssetDesk-Windows.zip'; digest = '$digest'; browser_download_url = 'release' }) } }
+function Invoke-WebRequest { param(`$Uri, `$OutFile, [switch]`$UseBasicParsing) Copy-Item '$zip' `$OutFile }
+Get-Content '$root\guide\install.ps1' -Raw | Invoke-Expression
+"@ | Set-Content "$env:RUNNER_TEMP\seven.ps1"
+    & cmd.exe /c "echo y| pwsh.exe -NoProfile -ExecutionPolicy Bypass -File `"$env:RUNNER_TEMP\seven.ps1`""
+    Assert ($LASTEXITCODE -eq 0 -and (Get-Item "$folder\version.txt").LastWriteTimeUtc -ne [datetime]'2020-01-01') 'the command also works from PowerShell 7'
+    Assert ((Get-Page '/login').Status -eq 200) 'and the site still opens'
 }
 catch { Show-Logs; throw }
 

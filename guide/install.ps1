@@ -30,8 +30,16 @@
             throw 'The download does not match what GitHub published. Nothing was installed.'
         }
         Expand-Archive $zip (Join-Path $folder 'files')
-        Set-ExecutionPolicy Bypass -Scope Process -Force
-        & (Join-Path $folder 'files\Setup.ps1')
+        $setup = Join-Path $folder 'files\Setup.ps1'
+        if ($PSVersionTable.PSEdition -eq 'Core') {
+            # The IIS tools need the Windows PowerShell that comes with Windows, not PowerShell 7.
+            & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $setup
+            if ($LASTEXITCODE) { throw 'Setup did not finish. The reason is above.' }
+        }
+        else {
+            Set-ExecutionPolicy Bypass -Scope Process -Force
+            & $setup
+        }
     }
     finally { Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue }
 }
