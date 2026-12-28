@@ -41,6 +41,16 @@ Set-Requests @($env:COMPUTERNAME, '..\..\evil', 'C:\evil')
 Assert ((Get-ChildItem "$DevicesFolder\requests").Name -eq $env:COMPUTERNAME) 'the web app can only name computers'
 & $run
 Assert (@(Get-ChildItem "$DevicesFolder\inbox").Count -eq 2) 'it does when someone asks for a refresh'
+# Who is signed in, for schools that choose it.
+Assert ($json -notmatch 'session') 'it does not say who is signed in unless asked to'
+Get-ChildItem "$DevicesFolder\inbox" | Remove-Item -Force
+$who = { & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\details.ps1" -Share $DevicesFolder -Users; if ($LASTEXITCODE) { throw 'The device script failed.' } }
+& $who; & $who
+$told = @(Get-ChildItem "$DevicesFolder\inbox")
+Assert ($told.Count -eq 1) 'it says who is signed in once, not every time'
+$light = Get-Content $told[0].FullName -Raw; Write-Host $light
+Assert ($light -match '"session"' -and $light -notmatch 'manufacturer') 'and sends only that between daily readings'
+Get-ChildItem "$DevicesFolder\inbox" | Remove-Item -Force
 Set-Requests @()
 Assert (-not (Get-ChildItem "$DevicesFolder\requests")) 'finished requests are cleared'
 
@@ -118,10 +128,10 @@ Assert ($reports -eq 1) 'it reads Active Directory only when due or asked'
 Assert ($sent[1].roles.Admin -eq 'someone' -and $filter -match 'Desk \\28IT\\29,') 'it says who is in the groups fixed at installation, whatever the web app answers later'
 
 # --- The policy ---
-$xml = [xml](New-TaskXml '\\corp.test\SYSVOL\x\Get-DeviceDetails.ps1' '\\dc01.corp.test\AssetDesk$')
+$xml = [xml](New-TaskXml '\\corp.test\SYSVOL\x\Get-DeviceDetails.ps1' '\\dc01.corp.test\AssetDesk$' $true)
 $task = $xml.ScheduledTasks.TaskV2.Properties.Task.OuterXml -replace '<Task version="1.2">', '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">' -replace '<UserId>.*?</UserId><LogonType>S4U</LogonType>', '<UserId>S-1-5-18</UserId>'
 $registered = Register-ScheduledTask -TaskName 'policy test' -Xml $task
-Assert ($registered.Actions[0].Arguments -match '-Share "\\\\dc01\.corp\.test\\AssetDesk\$"$') 'Windows accepts the scheduled task in the policy'
+Assert ($registered.Actions[0].Arguments -match '-Share "\\\\dc01\.corp\.test\\AssetDesk\$" -Users$') 'Windows accepts the scheduled task in the policy'
 
 # --- The domain tree ---
 function Get-ADDomain { [pscustomobject]@{ DistinguishedName = 'DC=corp,DC=test'; DNSRoot = 'corp.test'; ComputersContainer = 'CN=Computers,DC=corp,DC=test' } }

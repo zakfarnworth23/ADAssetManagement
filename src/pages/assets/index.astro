@@ -1,7 +1,7 @@
 ---
 import Layout from '../../layouts/Layout.astro';
 import Status from '../../components/Status.astro';
-import { categories, countAssets, listAssets, statuses } from '../../lib/assets.ts';
+import { categories, categoryCounts, countAssets, listAssets, statuses } from '../../lib/assets.ts';
 import { toId } from '../../lib/db.ts';
 import { can } from '../../lib/auth.ts';
 
@@ -11,10 +11,17 @@ const params = Astro.url.searchParams;
 const get = (key: string) => params.get(key)?.trim().slice(0, 200) ?? '';
 const filters = { q: get('q'), status: get('status'), category: get('category'), show: get('show') };
 const page = toId(params.get('page')) ?? 1;
-const [assets, total] = await Promise.all([listAssets(filters, PER_PAGE, (page - 1) * PER_PAGE), countAssets(filters)]);
+const [kinds, assets, total] = await Promise.all([categoryCounts(), listAssets(filters, PER_PAGE, (page - 1) * PER_PAGE), countAssets(filters)]);
 const link = (to: number) => {
   const next = new URLSearchParams(params);
   next.set('page', String(to));
+  return `?${next}`;
+};
+const only = (category: string) => {
+  const next = new URLSearchParams(params);
+  next.delete('page');
+  if (category) next.set('category', category);
+  else next.delete('category');
   return `?${next}`;
 };
 const headings: Record<string, string> = { leavers: 'Held by leavers', overdue: 'Overdue', warranty: 'Warranties ending soon' };
@@ -25,6 +32,12 @@ const tech = can(user, 'Technician');
     <h1>{headings[filters.show] ?? 'Assets'}</h1>
     {tech && <div class="row"><a class="button line" href={`/export.csv?${params}`}>Export CSV</a><a class="button" href="/assets/new">Add asset</a></div>}
   </div>
+  {kinds.length > 1 && (
+    <nav class="kinds" aria-label="Kind of device">
+      <a href={only('')} aria-current={filters.category ? undefined : 'true'}>All</a>
+      {kinds.map((k) => <a href={only(k.category)} aria-current={k.category === filters.category ? 'true' : undefined}>{k.category} <span>{k.n}</span></a>)}
+    </nav>
+  )}
   <form class="row filters">
     <label class="field">Search<input name="q" value={filters.q} placeholder="Name, ID, serial, person or room" /></label>
     <label class="field">Status<select name="status" data-submit-on-change><option value="">Any status</option>{Object.entries(statuses).map(([key, name]) => <option value={key} selected={key === filters.status}>{name}</option>)}</select></label>

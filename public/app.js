@@ -88,3 +88,75 @@ document.querySelector('[data-tree]')?.addEventListener('change', ({ target }) =
     item.querySelector('input').checked = false;
   }
 });
+
+// A preview of matches under the search box. A scanner ends with Enter, which still goes straight to the device.
+const search = document.querySelector('[data-search]');
+if (search) {
+  const input = search.querySelector('input');
+  const panel = document.createElement('div');
+  panel.className = 'preview-panel';
+  panel.hidden = true;
+  const filters = document.createElement('div');
+  filters.className = 'preview-filters';
+  const results = document.createElement('div');
+  panel.append(filters, results);
+  search.append(panel);
+  let category = '';
+  let timer;
+  const make = (tag, className, text) => {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    element.textContent = text;
+    return element;
+  };
+  for (const [name, value] of [['All', ''], ['Laptops', 'Laptop'], ['Desktops', 'Desktop'], ['Tablets', 'Tablet'], ['Servers', 'Server']]) {
+    const button = make('button', '', name);
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(value === ''));
+    button.addEventListener('click', () => {
+      category = value;
+      for (const other of filters.children) other.setAttribute('aria-pressed', String(other === button));
+      show();
+      input.focus();
+    });
+    filters.append(button);
+  }
+  const show = async () => {
+    const typed = input.value.trim();
+    if (!typed) return (panel.hidden = true);
+    const response = await fetch(`/api/search?${new URLSearchParams({ q: typed, category })}`);
+    if (!response.ok || typed !== input.value.trim()) return;
+    const { total, assets } = await response.json();
+    results.replaceChildren(...assets.map((asset) => {
+      const link = make('a', '', '');
+      link.href = `/assets/${encodeURIComponent(asset.tag)}`;
+      const words = make('span', '', '');
+      words.append(make('b', '', asset.name), make('small', '', [asset.category, asset.detail, asset.status].filter(Boolean).join(' · ')));
+      link.append(make('span', 'plate', asset.tag), words);
+      return link;
+    }));
+    if (!assets.length) results.append(make('p', '', 'Nothing matches.'));
+    if (total > assets.length) {
+      const all = make('a', 'preview-all', `See all ${total}`);
+      all.href = `/assets?${new URLSearchParams({ q: typed, category })}`;
+      results.append(all);
+    }
+    panel.hidden = false;
+  };
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(show, 150);
+  });
+  input.addEventListener('focus', () => input.value.trim() && show());
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') panel.hidden = true;
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const stops = [input, ...results.querySelectorAll('a')];
+    const next = stops[stops.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1)];
+    if (!next || panel.hidden) return;
+    event.preventDefault();
+    next.focus();
+  });
+  document.addEventListener('click', (event) => search.contains(event.target) || (panel.hidden = true));
+  search.addEventListener('focusout', (event) => event.relatedTarget && !search.contains(event.relatedTarget) && (panel.hidden = true));
+}

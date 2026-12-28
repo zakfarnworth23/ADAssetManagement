@@ -1,12 +1,12 @@
 ---
 import DevicePicture from './DevicePicture.astro';
-import { agentStatus, type Computer, type Details } from '../lib/agent.ts';
+import { agentStatus, type Computer, type Details, type Logon } from '../lib/agent.ts';
 import { showDate, type Asset } from '../lib/assets.ts';
 import { brandOf } from '../lib/brands.ts';
 import { showBytes } from '../lib/inventory.ts';
 
-interface Props { asset: Asset; computer: Computer; details: Details & { waiting: boolean }; tech: boolean }
-const { asset, computer, details: { data, at, waiting }, tech } = Astro.props;
+interface Props { asset: Asset; computer: Computer; details: Details & { waiting: boolean }; tech: boolean; logon?: Logon }
+const { asset, computer, details: { data, at, waiting }, tech, logon } = Astro.props;
 const { os, cpu, memory, security, battery } = data;
 const maker = data.manufacturer ?? asset.manufacturer;
 const brand = brandOf(maker);
@@ -19,6 +19,7 @@ const ago = (iso: string) => {
   if (minutes < 120) return `${minutes} minutes ago`;
   return minutes < 2880 ? `${Math.round(minutes / 60)} hours ago` : `${Math.round(minutes / 1440)} days ago`;
 };
+const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
 const day = (iso?: string) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? showDate(iso.slice(0, 10)) : '');
 const upDays = os?.started ? Math.floor((Date.now() - Date.parse(os.started)) / 86_400_000) : 0;
 
@@ -55,6 +56,14 @@ const facts = [
     </div>
     <DevicePicture form={form} />
   </div>
+  {tech && logon && (logon.now.length > 0 || logon.last) && (
+    <div class="logon">
+      <span class:list={['dot', { on: logon.now.length > 0 }]} aria-hidden="true"></span>
+      {logon.now.length > 0
+        ? <div><b>{logon.now.map((u) => u.name).join(', ')}</b><small>Signed in now, since {when(logon.now[0].since)}</small></div>
+        : <div><b>{logon.last!.name}</b><small>Last signed in{logon.last!.at && `, seen ${when(logon.last!.at)}`}</small></div>}
+    </div>
+  )}
   {checks.length > 0 && <ul class="checks">{checks.map((c) => <li class:list={{ bad: !c.ok }}><svg viewBox="0 0 16 16" aria-hidden="true"><path d={c.ok ? 'M3 8.5l3.2 3L13 4.5' : 'M4 4l8 8M12 4l-8 8'} /></svg>{c.ok ? c.yes : c.no}</li>)}</ul>}
   {tiles.length > 0 && <div class="tiles">{tiles.map((t) => <div><h3>{t.title}</h3><p>{t.main}</p><small>{t.more.filter(Boolean).join(' · ')}</small></div>)}</div>}
   {(data.volumes || battery?.health !== undefined) && (

@@ -175,6 +175,7 @@ test('nothing opens without signing in', async () => {
   const stranger = new Browser();
   for (const page of pages) assert.match((await stranger.get(page)).location, /^\/login\?next=/, page);
   assert.equal((await stranger.get('/api/people?q=te')).status, 401);
+  assert.equal((await stranger.get('/api/search?q=te')).status, 401);
   for (const page of ['/assets/new', '/assets/IT-00001', '/agent', '/audit', '/api/remote', '/logout']) {
     assert.equal((await stranger.post(page)).status, 401, page);
   }
@@ -506,4 +507,34 @@ test('labels carry a short ID that finds the asset, at any label size', async ()
   assert.match(String(headers['content-type']), /text\/css/);
   assert.ok(body.includes('size: 50.8mm 25.4mm') && !body.includes('red'));
   assert.match((await technician.get(`/labels.csv?tag=${tag}`)).body, new RegExp(`"${tag}","${id}"`));
+});
+
+test('who is signed in is shown only to those who may see it, and goes stale', async () => {
+  const send = (data: object) => new Browser().send('POST', '/api/report', { body: gzipSync(JSON.stringify({ items: [{ computer: 'AUTO-1', data }] })), headers: { Authorization: `Bearer ${inbox}` } });
+  const tag = String((await db.execute("SELECT tag FROM assets WHERE hostname = 'AUTO-1'"))[0].tag);
+  const technician = await as('Technician');
+  const page = async (browser = technician) => (await browser.get(`/assets/${tag}`)).body;
+  const before = (await db.execute("SELECT data FROM inventory i JOIN computers c ON c.id = i.computer_id WHERE c.name = 'AUTO-1'"))[0].data;
+  const session = { users: [{ name: 'SCHOOL\\b.oneil', since: '2026-12-28T09:00:00Z' }], last: 'SCHOOL\\someone' };
+  assert.equal((await send({ session })).status, 200);
+  assert.equal((await db.execute("SELECT data FROM inventory i JOIN computers c ON c.id = i.computer_id WHERE c.name = 'AUTO-1'"))[0].data, before, 'hardware details are kept');
+  assert.match(await page(), /\(b\.oneil\)[\s\S]*Signed in now/);
+  assert.ok(!(await page(await as('Viewer'))).includes('b.oneil'), 'not for Viewers');
+  await db.execute(`UPDATE logons SET seen_at = '2026-12-01T00:00:00.000Z'`);
+  assert.match(await page(), /Last signed in/);
+  await send({ session: { users: [], last: 'SCHOOL\\b.oneil' } });
+  const later = await page();
+  assert.ok(/Last signed in/.test(later) && !/Signed in now/.test(later) && later.includes('b.oneil'));
+  await send({ session: { users: [{ name: '<script>alert(2)</script>', since: 'x' }, null, 7] } });
+  assert.ok(!(await page()).includes('<script>alert(2)'));
+});
+
+test('the search preview finds devices and filters by kind', async () => {
+  const viewer = await as('Viewer');
+  const find = async (query: string) => JSON.parse((await viewer.get(`/api/search?${query}`)).body);
+  assert.ok((await find('q=auto-1')).assets.some((a: { category: string }) => a.category === 'Laptop'));
+  assert.equal((await find('q=auto-1&category=Desktop')).total, 0);
+  assert.equal((await find('q=')).total, 0);
+  assert.ok((await find('q=a')).assets.length <= 6);
+  assert.deepEqual(Object.keys((await find('q=auto-1')).assets[0]).sort(), ['category', 'detail', 'id', 'name', 'status', 'tag']);
 });

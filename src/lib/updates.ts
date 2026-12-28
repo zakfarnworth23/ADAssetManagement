@@ -3,7 +3,7 @@ import { env } from './env.ts';
 
 export const REPOSITORY = 'zakfarnworth23/ADAssetManagement';
 /** The agent that comes with this version. The same as $Version in AssetDeskAgent.ps1. */
-export const AGENT_VERSION = '1.1.1';
+export const AGENT_VERSION = '1.2.0';
 
 export interface Release {
   version: string;

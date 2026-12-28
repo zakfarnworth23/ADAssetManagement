@@ -3,7 +3,7 @@ import Layout from '../../../layouts/Layout.astro';
 import Label from '../../../components/Label.astro';
 import Status from '../../../components/Status.astro';
 import Device from '../../../components/Device.astro';
-import { computerDetails, computerNamed } from '../../../lib/agent.ts';
+import { computerDetails, computerLogon, computerNamed } from '../../../lib/agent.ts';
 import { assignAsset, FormError, getAsset, history, setStatus, showDate, showTime, statuses } from '../../../lib/assets.ts';
 import { can } from '../../../lib/auth.ts';
 
@@ -28,6 +28,7 @@ if (Astro.request.method === 'POST') {
 const [events, computer] = await Promise.all([history(asset.id), computerNamed(asset.hostname)]);
 const hardware = await computerDetails(computer?.id);
 const tech = can(Astro.locals.user, 'Technician');
+const logon = tech ? await computerLogon(computer?.id) : undefined;
 const details = [
   ['Category', asset.category],
   ['Computer name', asset.hostname],
@@ -49,7 +50,7 @@ const others = Object.entries(statuses).filter(([key]) => key !== asset.status &
       <div class="row"><span class="plate">{asset.tag}</span><b>ID {asset.id}</b><Status asset={asset} /></div>
       <h1>{asset.name}</h1>
       {error && <p class="error" role="alert">{error}</p>}
-      {computer && hardware && <Device asset={asset} computer={computer} details={hardware} tech={tech} />}
+      {computer && hardware && <Device asset={asset} computer={computer} details={hardware} tech={tech} logon={logon} />}
       <section class="ruled stack">
         {asset.holder ? (
           <div class="row between">

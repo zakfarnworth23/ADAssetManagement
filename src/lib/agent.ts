@@ -301,7 +301,11 @@ export async function saveInventory(items: unknown) {
   for (const item of items as Row[]) {
     const computer = await computerNamed(text(item?.computer, 63));
     if (!computer) continue;
+    const session = (item.data as Row | null)?.session;
+    if (session) await saveLogon(computer.id, session as Row);
+    // Between full readings, computers send only who is signed in.
     const data = cleanInventory(item.data);
+    if (!Object.keys(data).length) continue;
     const known = registerFields(data);
     await write([
       {
@@ -323,6 +327,53 @@ export async function saveInventory(items: unknown) {
     'SELECT c.name FROM refreshes r JOIN computers c ON c.id = r.computer_id WHERE c.active = 1 ORDER BY r.at LIMIT 5000',
   );
   return { refresh: waiting.map((c) => c.name) };
+}
+
+/** Keep only the latest: this is not a record of who was where. */
+async function saveLogon(computerId: number, session: Row) {
+  const now = new Date().toISOString();
+  const users = (Array.isArray(session.users) ? session.users : []).slice(0, 20).flatMap((u: Row) => {
+    const name = text(u?.name, 120);
+    const since = text(u?.since, 30);
+    return name ? [{ name, since: since && !Number.isNaN(Date.parse(since)) ? since : now }] : [];
+  });
+  const last = users[0]?.name ?? null;
+  await write([
+    {
+      sql: `INSERT INTO logons (computer_id, users, last_user, last_at, seen_at) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(computer_id) DO UPDATE SET users = excluded.users, seen_at = excluded.seen_at,
+              last_user = COALESCE(?, logons.last_user, excluded.last_user), last_at = COALESCE(?, logons.last_at)`,
+      args: [computerId, JSON.stringify(users), last ?? text(session.last, 120), last && now, now, last, last && now],
+    },
+  ]);
+}
+
+export interface Logon {
+  /** Empty when nobody is signed in, or when the computer has gone quiet. */
+  now: { name: string; since: string }[];
+  last?: { name: string; at: string | null };
+}
+
+/** Who is signed in to a computer, or was last. Undefined if that isn't being collected. */
+export async function computerLogon(computerId: number | undefined): Promise<Logon | undefined> {
+  if (!computerId) return undefined;
+  const row = await one<{ users: string; last_user: string | null; last_at: string | null; seen_at: string }>(
+    'SELECT users, last_user, last_at, seen_at FROM logons WHERE computer_id = ?',
+    [computerId],
+  );
+  if (!row) return undefined;
+  const real = async (account: string) => {
+    const username = account.replace(/^.*\\/, '').replace(/@.*$/, '');
+    const person = await one<{ name: string }>('SELECT name FROM people WHERE lower(username) = lower(?) ORDER BY active DESC', [username]);
+    return person ? `${person.name} (${username})` : account;
+  };
+  // Computers report every half hour. One that has missed that is off, asleep or away.
+  const on = Date.now() - Date.parse(row.seen_at) < 40 * 60_000;
+  const users: { name: string; since: string }[] = on ? JSON.parse(row.users) : [];
+  return {
+    now: await Promise.all(users.map(async (u) => ({ ...u, name: await real(u.name) }))),
+    last: row.last_user ? { name: await real(row.last_user), at: row.last_at } : undefined,
+  };
 }
 
 export async function computerDetails(computerId: number | undefined): Promise<(Details & { waiting: boolean }) | undefined> {

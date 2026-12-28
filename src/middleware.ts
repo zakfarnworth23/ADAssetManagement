@@ -26,6 +26,7 @@ const access: Record<string, [view: Role | 'anyone' | 'nobody', submit: Role | '
   '/labels.csv': ['Technician', 'nobody'],
   '/label-size.css': ['Technician', 'nobody'],
   '/export.csv': ['Technician', 'nobody'],
+  '/api/search': ['Viewer', 'nobody'],
   '/api/people': ['Technician', 'nobody'],
   '/refresh': ['nobody', 'Technician'],
   '/api/remote': ['nobody', 'Technician'],

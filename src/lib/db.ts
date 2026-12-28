@@ -103,7 +103,7 @@ async function openPostgres(address: string): Promise<Run> {
 
   // The lock stops two new servers creating the tables at the same moment.
   await inTransaction("BEGIN; SELECT pg_advisory_xact_lock(hashtext('asset_desk'))", async (client) => {
-    const { rows } = await client.query("SELECT to_regclass('asset_desk.refreshes') IS NOT NULL AS ready");
+    const { rows } = await client.query("SELECT to_regclass('asset_desk.logons') IS NOT NULL AS ready");
     if (!rows[0].ready) await client.query(postgresSchema);
   });
 

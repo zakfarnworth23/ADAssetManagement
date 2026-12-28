@@ -1,4 +1,4 @@
-const tables = ['people', 'assets', 'audit', 'sessions', 'sign_ins', 'computers', 'settings', 'inventory', 'refreshes', 'places'];
+const tables = ['people', 'assets', 'audit', 'sessions', 'sign_ins', 'computers', 'settings', 'inventory', 'refreshes', 'places', 'logons'];
 
 /** The same tables for both databases. Times are text in UTC, as YYYY-MM-DD HH:MM:SS. */
 const schema = (id: string, now: string) => `
@@ -78,6 +78,13 @@ CREATE TABLE IF NOT EXISTS inventory (
   computer_id INTEGER PRIMARY KEY REFERENCES computers(id),
   data TEXT NOT NULL,
   at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS logons (
+  computer_id INTEGER PRIMARY KEY REFERENCES computers(id),
+  users TEXT NOT NULL,
+  last_user TEXT,
+  last_at TEXT,
+  seen_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS places (
   computer_id INTEGER PRIMARY KEY REFERENCES computers(id),

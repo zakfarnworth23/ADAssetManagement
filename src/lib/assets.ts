@@ -322,6 +322,9 @@ export const findPeople = (q: string) => {
   );
 };
 
+export const categoryCounts = () =>
+  all<{ category: string; n: number }>('SELECT category, CAST(COUNT(*) AS INTEGER) AS n FROM assets GROUP BY category ORDER BY n DESC, category');
+
 export const statusCounts = () =>
   all<{ status: Status; n: number }>('SELECT status, CAST(COUNT(*) AS INTEGER) AS n FROM assets GROUP BY status');
 

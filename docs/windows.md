@@ -38,8 +38,12 @@ If your organisation signs its scripts, sign this one too.
 No server logs in to your computers, and nothing is installed on them. The Group Policy
 **Asset Desk inventory** has each computer run a short script that reads its own maker,
 model, serial number, processor, memory, drives, battery, monitors, network and security
-settings, and hands them in once a day. It does not read who is signed in, files or
+settings, and hands them in once a day. It does not read files or
 installed programs.
+
+It can also show who is signed in to each computer, or was last. The agent asks before turning
+this on, because it is personal data: tell your staff and pupils. Computers report a change within
+about five minutes, and only the latest is kept, not a history. Technicians and Admins see it.
 
 - The script is in the policy's folder in SYSVOL, where only domain administrators can
   change it. Its source is `agent/Get-DeviceDetails.ps1`.

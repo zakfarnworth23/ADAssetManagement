@@ -36,7 +36,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Version = '1.1.1'
+$Version = '1.2.0'
 $TaskName = 'Asset Desk Agent'
 $ProgramFolder = Join-Path $env:ProgramFiles 'AssetDesk'
 $DataFolder = Join-Path $env:ProgramData 'AssetDesk'
@@ -49,8 +49,9 @@ $PolicyName = 'Asset Desk inventory'
 $DeviceScript = @'
 #Requires -Version 5.1
 # Asset Desk: reads this computer's own hardware details and hands them in. Group Policy runs it.
-# It changes nothing here, needs no password, and leaves out who is signed in and what is installed.
-param([Parameter(Mandatory)][string]$Share)
+# It changes nothing here, needs no password, and leaves out files and installed programs. It says who
+# is signed in only with -Users, which the person installing the agent has to choose.
+param([Parameter(Mandatory)][string]$Share, [switch]$Users)
 
 $ErrorActionPreference = 'Stop'
 $folder = Join-Path $env:ProgramData 'AssetDesk'
@@ -135,19 +136,46 @@ function Get-Details {
     $details
 }
 
+# Everyone with a desktop open here, at the keyboard or by Remote Desktop.
+function Get-Session {
+    $open = @(Get-Class Win32_Process -Filter "Name='explorer.exe'" | Sort-Object CreationDate | ForEach-Object {
+            $shell = $_
+            $owner = Get-Quietly { Invoke-CimMethod -InputObject $shell -MethodName GetOwner }
+            if ($owner.User) { [pscustomobject]@{ name = "$($owner.Domain)\$($owner.User)"; since = $shell.CreationDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') } }
+        } | Group-Object name | ForEach-Object { $_.Group[0] })
+    $last = Get-Quietly { (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI').LastLoggedOnUser }
+    @{ users = $open; last = $last }
+}
+
 # Off the school network there is nowhere to hand it in, so try again next time.
 if (-not (Get-Quietly { Test-Path "$Share\inbox" })) { exit 0 }
 $last = Get-Quietly { Get-Content $memory -Raw | ConvertFrom-Json }
 $asked = Get-Quietly { (Get-Item "$Share\requests\$env:COMPUTERNAME").LastWriteTimeUtc.Ticks.ToString() }
 $age = if ($last.sent) { [datetime]::UtcNow - [datetime]::new([long]$last.sent) } else { [timespan]::MaxValue }
-if ($age.TotalHours -lt 24 -and $age.TotalHours -ge 0 -and (-not $asked -or $asked -eq $last.asked)) { exit 0 }
+$full = $age.TotalHours -ge 24 -or $age.TotalHours -lt 0 -or ($asked -and $asked -ne $last.asked)
 
+# Who is signed in goes as soon as it changes, and every half hour to show that this computer is on.
+$session = $null; $names = $null; $tell = $false
+if ($Users) {
+    $session = Get-Session
+    $names = ($session.users | ForEach-Object { $_.name }) -join ';'
+    $quiet = if ($last.told) { [datetime]::UtcNow - [datetime]::new([long]$last.told) } else { [timespan]::MaxValue }
+    $tell = $names -ne "$($last.names)" -or $quiet.TotalMinutes -ge 30 -or $quiet.TotalMinutes -lt 0
+}
+if (-not $full -and -not $tell) { exit 0 }
+
+$details = if ($full) { Get-Details } else { @{} }
+if ($Users) { $details.session = $session }
 $name = "$env:COMPUTERNAME.$([guid]::NewGuid().ToString('N'))"
-[IO.File]::WriteAllText("$Share\inbox\$name.tmp", (Get-Details | ConvertTo-Json -Depth 5 -Compress))
+[IO.File]::WriteAllText("$Share\inbox\$name.tmp", ($details | ConvertTo-Json -Depth 5 -Compress))
 # Not Rename-Item: PowerShell first looks around the folder, which computers are not allowed to do.
 [IO.File]::Move("$Share\inbox\$name.tmp", "$Share\inbox\$name.json")
 New-Item -ItemType Directory -Path $folder -Force | Out-Null
-@{ sent = [datetime]::UtcNow.Ticks.ToString(); asked = $asked } | ConvertTo-Json | Set-Content $memory -Encoding UTF8
+$now = [datetime]::UtcNow.Ticks.ToString()
+@{
+    sent = $(if ($full) { $now } else { $last.sent }); asked = $(if ($full) { $asked } else { $last.asked })
+    names = $names; told = $(if ($Users) { $now })
+} | ConvertTo-Json | Set-Content $memory -Encoding UTF8
 '@
 
 function Assert-Administrator {
@@ -390,9 +418,9 @@ function Set-FolderAccess([string]$Path, $Rules) {
 
 function Get-OwnRules { New-Rule 'S-1-5-18' FullControl; New-Rule 'S-1-5-32-544' FullControl; New-Rule 'S-1-5-20' Modify }
 
-function New-TaskXml([string]$Script, [string]$Share) {
+function New-TaskXml([string]$Script, [string]$Share, [bool]$Users) {
     $e = { param($t) [Security.SecurityElement]::Escape($t) }
-    $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Script`" -Share `"$Share`""
+    $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Script`" -Share `"$Share`"$(if ($Users) { ' -Users' })"
     $now = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     @"
 <?xml version="1.0" encoding="utf-8"?>
@@ -401,7 +429,7 @@ function New-TaskXml([string]$Script, [string]$Share) {
 }
 
 # Creates or updates the Group Policy, and links it to the chosen OUs.
-function Publish-Policy([string[]]$OUs, [string[]]$Before, [string]$Share) {
+function Publish-Policy([string[]]$OUs, [string[]]$Before, [string]$Share, [bool]$Users) {
     Import-Module GroupPolicy
     $domain = Get-ADDomain
     $me = "$env:COMPUTERNAME.$($domain.DNSRoot)"
@@ -412,7 +440,7 @@ function Publish-Policy([string[]]$OUs, [string[]]$Before, [string]$Share) {
     New-Item -ItemType Directory -Path "$folder\Machine\AssetDesk", "$folder\Machine\Preferences\ScheduledTasks" -Force | Out-Null
     Set-Content "$folder\Machine\AssetDesk\Get-DeviceDetails.ps1" $DeviceScript -Encoding UTF8
     $script = "\\$($domain.DNSRoot)\SYSVOL\$($domain.DNSRoot)\Policies\$id\Machine\AssetDesk\Get-DeviceDetails.ps1"
-    Set-Content "$folder\Machine\Preferences\ScheduledTasks\ScheduledTasks.xml" (New-TaskXml $script $Share) -Encoding UTF8
+    Set-Content "$folder\Machine\Preferences\ScheduledTasks\ScheduledTasks.xml" (New-TaskXml $script $Share $Users) -Encoding UTF8
 
     # Tell Windows that this policy contains a scheduled task, and that it has changed.
     $object = Get-ADObject "CN=$id,CN=Policies,CN=System,$($domain.DistinguishedName)" -Properties versionNumber -Server $me
@@ -449,7 +477,10 @@ function Set-RegisterOUs($Config) {
     Write-Host "`nAsset Desk can also read each computer's maker, model, battery and so on. This makes a Group Policy,"
     Write-Host "linked to those OUs, that has each computer hand its own details in to the app server:  $($Config.Share)"
     if ((Read-Host 'Is that your app server, and shall I create or update the policy? (y/n)') -match '^y') {
-        Publish-Policy $Config.RegisterOU @($Config.PolicyOU) $Config.Share
+        Write-Host "`nIt can also show who is signed in to each computer, or was last. That is personal data: only choose it"
+        Write-Host 'if you need it, and tell your staff and pupils. Technicians and Admins see it, and only the latest is kept.'
+        $Config.Users = (Read-Host 'Show who is signed in? (y/n)') -match '^y'
+        Publish-Policy $Config.RegisterOU @($Config.PolicyOU) $Config.Share $Config.Users
         $Config.PolicyOU = $Config.RegisterOU
     }
 }
@@ -506,6 +537,7 @@ function Install-Agent {
         RegisterOU   = $null
         PolicyOU     = @()
         Share        = ''
+        Users        = $false
         Groups       = $null
         EveryMinutes = $EveryMinutes
     }
@@ -556,7 +588,7 @@ function Update-Agent {
     Register-Agent
     $policy = @($config.PolicyOU | Where-Object { $_ })
     # The policy carries the script that computers run, so renew that too.
-    if ($policy -and $config.Share) { Publish-Policy $policy $policy $config.Share }
+    if ($policy -and $config.Share) { Publish-Policy $policy $policy $config.Share ([bool]$config.Users) }
     Write-Host "The agent is now version $Version. It reports again within two minutes."
 }
 
@@ -577,6 +609,8 @@ if (-not (Test-Path $ConfigFile)) { throw 'The agent is not installed. Run this 
 if ($ChooseOUs) {
     Assert-Administrator
     $config = Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    # An older version did not have this one.
+    if (-not $config.PSObject.Properties['Users']) { $config | Add-Member Users $false }
     Set-AppFacts $config
     Set-RegisterOUs $config
     Save-Config $config

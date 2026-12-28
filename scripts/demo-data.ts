@@ -74,5 +74,9 @@ await saveInventory([
   { computer: 'LIB-PC-02', data: pc('HP', 'HP ProDesk 400 G9', 'Desktop', { security: { tpm: '2.0', secureBoot: true, encrypted: false }, volumes: [{ letter: 'C:', bytes: 237 * gb, free: 14 * gb }] }) },
   { computer: 'YR8-CB-11', data: pc('LENOVO', '300e Yoga Gen 4', 'Laptop', { battery: { health: 52, charge: 20 } }) },
 ]);
+await saveInventory([
+  { computer: 'MATHS-LT-04', data: { session: { users: [{ name: 'SCHOOL\\b.oneil', since: new Date(Date.now() - 5_400_000).toISOString() }] } } },
+  { computer: 'LIB-PC-02', data: { session: { users: [], last: 'SCHOOL\\p.nair' } } },
+]);
 await acceptTerms({ name: 'Demo data', username: 'demo', role: 'Admin', ip: null });
 process.exit();
