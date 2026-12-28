@@ -35,7 +35,8 @@ Set-Requests @()
 Assert (-not (Get-ChildItem "$DevicesFolder\requests")) 'finished requests are cleared'
 
 # --- Who wrote it? Local accounts stand in for computer accounts. ---
-$password = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
+$plain = "Aa1!$([guid]::NewGuid())".Substring(0, 14)
+$password = ConvertTo-SecureString $plain -AsPlainText -Force
 foreach ($name in 'PCONE', 'PCTWO') { New-LocalUser $name -Password $password | Out-Null }
 New-LocalGroup 'TestComputers' | Out-Null
 Add-LocalGroupMember 'TestComputers' 'PCONE', 'PCTWO'
@@ -47,25 +48,29 @@ $text = ${function:New-DeviceShare}.ToString() -replace '\$computers = .*', "`$c
 $share = "\\$env:COMPUTERNAME\AssetDesk$"
 Assert ((Get-SmbShare 'AssetDesk$').EncryptData) 'the share is encrypted'
 function Invoke-As([string]$Name, [scriptblock]$Do) {
-    $credential = New-Object Management.Automation.PSCredential "$env:COMPUTERNAME\$Name", $password
-    New-PSDrive -Name T -PSProvider FileSystem -Root $share -Credential $credential -Scope Global | Out-Null
-    try { & $Do } finally { Remove-PSDrive T -Force -Scope Global }
+    & net.exe use $share $plain /user:"$env:COMPUTERNAME\$Name" | Out-Null
+    if ($LASTEXITCODE) { throw "Could not open the share as $Name." }
+    try { & $Do } finally { & net.exe use $share /delete /y | Out-Null }
 }
 function Test-Works([scriptblock]$Do) { try { & $Do | Out-Null; $true } catch { $false } }
 Get-ChildItem "$DevicesFolder\inbox" | Remove-Item -Force
 $id = { [guid]::NewGuid().ToString('N') }
 Invoke-As 'PCONE' {
     $script:honest = "PCONE.$(& $id).json"; $script:forged = "PCTWO.$(& $id).json"
-    Set-Content "T:\inbox\$honest.tmp" '{"model":"honest"}'; Rename-Item "T:\inbox\$honest.tmp" $honest
-    Set-Content "T:\inbox\$forged" '{"model":"forged"}'
+    # The same two steps as the device script.
+    [IO.File]::WriteAllText("$share\inbox\$honest.tmp", '{"model":"honest"}')
+    [IO.File]::Move("$share\inbox\$honest.tmp", "$share\inbox\$honest")
+    [IO.File]::WriteAllText("$share\inbox\$forged", '{"model":"forged"}')
 }
 Invoke-As 'PCTWO' {
-    Assert (-not (Test-Works { Get-ChildItem T:\inbox -ErrorAction Stop })) 'a computer cannot list what others handed in'
-    Assert (-not (Test-Works { Get-Content "T:\inbox\$honest" -ErrorAction Stop })) 'or read it'
-    Assert (-not (Test-Works { Set-Content "T:\inbox\$honest" 'x' -ErrorAction Stop })) 'or change it'
-    Assert (-not (Test-Works { Remove-Item "T:\inbox\$honest" -ErrorAction Stop })) 'or delete it'
-    Assert (-not (Test-Works { Set-Content 'T:\requests\PCONE' 'x' -ErrorAction Stop })) 'or make requests'
+    Assert (Test-Works { [IO.File]::WriteAllText("$share\inbox\PCTWO.$(& $id).tmp", 'x') }) 'another computer can hand in its own'
+    Assert (-not (Test-Works { [IO.Directory]::GetFiles("$share\inbox") })) 'but cannot list what others handed in'
+    Assert (-not (Test-Works { [IO.File]::ReadAllText("$share\inbox\$honest") })) 'or read it'
+    Assert (-not (Test-Works { [IO.File]::WriteAllText("$share\inbox\$honest", 'x') })) 'or change it'
+    Assert (-not (Test-Works { [IO.File]::Delete("$share\inbox\$honest") })) 'or delete it'
+    Assert (-not (Test-Works { [IO.File]::WriteAllText("$share\requests\PCONE", 'x') })) 'or make requests'
 }
+Assert (Test-Path "$DevicesFolder\inbox\$honest") 'and the first one is still there'
 Set-Content "$DevicesFolder\inbox\PCONE.$(& $id).json" ('x' * 300KB)
 $items = @(Read-Inbox | Where-Object Item)
 Assert ($items.Count -eq 1 -and $items[0].Item.computer -eq 'PCONE' -and $items[0].Item.data.model -eq 'honest') 'only a file written by the computer it is about is believed'
@@ -76,7 +81,7 @@ function Send-ToApp($Config, $Content) { $global:sent += , $Content; [pscustomob
 function Send-Report { $global:reports++; [pscustomobject]@{ people = 1; computers = 1 } }
 @{ ServerUrl = 'https://x'; EveryMinutes = 60; RegisterOU = @() } | ConvertTo-Json | Set-Content $ConfigFile
 Invoke-Agent; Invoke-Agent
-Assert ($sent[0].items.Count -eq 1 -and -not (Get-ChildItem "$DevicesFolder\inbox") -and (Get-ChildItem "$DevicesFolder\requests").Name -eq 'PCTWO') 'the agent passes details on, and passes requests back'
+Assert ($sent[0].items.Count -eq 1 -and -not (Get-ChildItem "$DevicesFolder\inbox" -Filter *.json) -and (Get-ChildItem "$DevicesFolder\requests").Name -eq 'PCTWO') 'the agent passes details on, and passes requests back'
 Assert ($reports -eq 1) 'it reads Active Directory only when due or asked'
 
 # --- The policy ---

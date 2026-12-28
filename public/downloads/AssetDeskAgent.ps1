@@ -144,7 +144,8 @@ if ($age.TotalHours -lt 24 -and $age.TotalHours -ge 0 -and (-not $asked -or $ask
 
 $name = "$env:COMPUTERNAME.$([guid]::NewGuid().ToString('N'))"
 [IO.File]::WriteAllText("$Share\inbox\$name.tmp", (Get-Details | ConvertTo-Json -Depth 5 -Compress))
-Rename-Item "$Share\inbox\$name.tmp" "$name.json"
+# Not Rename-Item: PowerShell first looks around the folder, which computers are not allowed to do.
+[IO.File]::Move("$Share\inbox\$name.tmp", "$Share\inbox\$name.json")
 New-Item -ItemType Directory -Path $folder -Force | Out-Null
 @{ sent = [datetime]::UtcNow.Ticks.ToString(); asked = $asked } | ConvertTo-Json | Set-Content $memory -Encoding UTF8
 '@
