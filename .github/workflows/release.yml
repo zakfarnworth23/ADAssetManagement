@@ -1,28 +1,48 @@
 # Makes the download that the one-line install command uses. To release, create a release in
-# GitHub with a new tag such as v1.0.0 on the prod branch. This then attaches the download.
+# GitHub with a new tag such as v1.0.1 on the prod branch. This then attaches the download.
+# If that ever fails, the next push to prod tries again for the latest release.
 name: Release
 on:
   push:
     tags: ['v*']
+    branches: [prod]
 permissions:
   contents: write
+concurrency: release
 jobs:
   windows:
     runs-on: windows-2022
+    defaults:
+      run: { shell: pwsh }
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - id: find
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq '.tag_name' }
+          if ($LASTEXITCODE) { 'There is no release yet.'; exit 0 }
+          $files = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[].name'
+          if ($files -contains 'AssetDesk-Windows.zip') { "$tag already has its download."; exit 0 }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          exit 0
+      - if: steps.find.outputs.tag
+        uses: actions/checkout@v4
+        with: { ref: '${{ steps.find.outputs.tag }}' }
+      - if: steps.find.outputs.tag
+        uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci
-      - run: npm run build:iis
-        env: { RELEASE_VERSION: '${{ github.ref_name }}' }
-      - run: npm run test:iis
-      - run: Compress-Archive release\* AssetDesk-Windows.zip
-        shell: pwsh
-      - run: |
-          gh release view "$env:GITHUB_REF_NAME" *> $null
-          if ($LASTEXITCODE) { gh release create "$env:GITHUB_REF_NAME" --verify-tag --generate-notes }
-          gh release upload "$env:GITHUB_REF_NAME" AssetDesk-Windows.zip
-          exit $LASTEXITCODE
-        shell: pwsh
-        env: { GH_TOKEN: '${{ github.token }}' }
+      - if: steps.find.outputs.tag
+        run: npm ci
+      - if: steps.find.outputs.tag
+        run: npm run build:iis
+        env: { RELEASE_VERSION: '${{ steps.find.outputs.tag }}' }
+      # The app is exactly what was tagged. The tests are the newest ones.
+      - if: steps.find.outputs.tag
+        run: |
+          git fetch --depth 1 origin $env:GITHUB_SHA
+          git checkout $env:GITHUB_SHA -- tests
+          npm run test:iis
+      - if: steps.find.outputs.tag
+        run: |
+          Compress-Archive release\* AssetDesk-Windows.zip
+          gh release upload '${{ steps.find.outputs.tag }}' AssetDesk-Windows.zip
