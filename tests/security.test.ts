@@ -110,14 +110,23 @@ function startApp(port: number, settings: Record<string, string>) {
 }
 const entra = { ENTRA_TENANT_ID: TENANT, ENTRA_CLIENT_ID: CLIENT, ENTRA_CLIENT_SECRET: 'secret', ENTRA_AUTHORITY: IDP };
 
+const vercel = {
+  ...entra, PUBLIC_URL: '', VERCEL: '1', VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'new.example',
+  DATABASE_URL: '', TURSO_DATABASE_URL: 'libsql://database.example', TURSO_AUTH_TOKEN: 'database-secret',
+};
+
 before(async () => {
   await new Promise<void>((resolve) => idp.listen(4872, resolve));
-  await startApp(4871, entra);
+  await startApp(4871, { ...entra, REMOTE_CONTROL_HOST: 'remote.school.example' });
   await Promise.all([
     startApp(4873, { ...entra, ENTRA_CLIENT_SECRET: '', LOCAL_PASSWORD: 'a-long-password' }),
     startApp(4874, { PUBLIC_URL: 'http://assets.school.example', LOCAL_PASSWORD: 'a-long-password' }),
     startApp(4875, { VERCEL: '1', LOCAL_PASSWORD: 'a-long-password' }),
     startApp(4876, { ...entra, ENTRA_TENANT_ID: 'common' }),
+    startApp(4870, { ...entra, REMOTE_CONTROL_HOST: 'a.example\nalternate shell:s:cmd.exe' }),
+    // A new Vercel deployment, before and after Entra ID is set up.
+    startApp(4878, { ...vercel, ENTRA_TENANT_ID: '', ENTRA_CLIENT_ID: '', ENTRA_CLIENT_SECRET: '' }),
+    startApp(4879, vercel),
   ]);
 });
 after(() => {
@@ -299,6 +308,12 @@ test('assets, remote control, hostile text and the audit log', async () => {
   assert.equal(JSON.parse((await remote(Number(rows[0].id))).body).link, 'assetdesk-remote://connect/pc-01.school.example');
   assert.equal((await remote(Number(rows[1].id))).status, 400, 'a computer outside the domain is refused');
 
+  const fromMac = await technician.post('/api/remote', JSON.stringify({ computer: Number(rows[0].id), mac: true }), { 'Content-Type': 'application/json' });
+  const { file } = JSON.parse(fromMac.body);
+  assert.match(file, /^full address:s:remote\.school\.example\r\n/);
+  assert.match(file, /authentication level:i:1/);
+  assert.doesNotMatch(file, /password|cmdline|pc-01/i, 'the RDP file holds no password and gives no command');
+
   const log = (await (await as('Admin')).get('/audit')).body;
   for (const entry of ['Requested remote control of PC-01', 'Exported 1 assets', 'Created a new agent token', 'has no role']) assert.ok(log.includes(entry), entry);
   await assert.rejects(db.execute('DELETE FROM audit'), /cannot be changed/);
@@ -322,7 +337,18 @@ test('the audit log records an address the visitor cannot choose', async () => {
 });
 
 test('an unsafe setup refuses every page', async () => {
-  for (const [port, why] of [[4873, 'Entra ID half set up'], [4874, 'no HTTPS'], [4875, 'password sign-in on Vercel'], [4876, 'any tenant']] as const) {
+  for (const [port, why] of [[4873, 'Entra ID half set up'], [4874, 'no HTTPS'], [4875, 'password sign-in on Vercel'], [4876, 'any tenant'], [4870, 'a tampered RDP host']] as const) {
     for (const path of ['/', '/login']) assert.equal((await new Browser(port).get(path)).status, 503, why);
   }
+});
+
+test('a new Vercel deployment stays closed until it is set up, and says what is left', async () => {
+  const early = await new Browser(4878).get('/', { Host: 'new.example' });
+  assert.equal(early.status, 503);
+  assert.match(early.body, /ENTRA_CLIENT_ID is missing/);
+  assert.ok(!early.body.includes('database'), 'the connected database is recognised');
+  assert.ok(!early.body.includes('secret'), 'no values are shown');
+  const ready = new Browser(4879);
+  assert.match((await ready.get('/', { Host: 'new.example' })).location, /^\/login/);
+  assert.equal((await ready.get('/', { Host: 'evil.example' })).status, 421);
 });

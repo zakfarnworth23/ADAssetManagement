@@ -8,10 +8,25 @@ export const env = (name: string, fallback = '') => process.env[name]?.trim() ||
 
 export const orgName = () => env('ORG_NAME', 'My School');
 export const assetPrefix = () => env('ASSET_PREFIX', 'IT-').toUpperCase();
-export const publicUrl = () => new URL(env('PUBLIC_URL'));
 
 const onVercel = () => Boolean(process.env.VERCEL);
+
+/**
+ * The one address this deployment answers on. A new Vercel deployment can use the
+ * production address that Vercel gives it. It never comes from the visitor's request.
+ */
+export function publicUrl() {
+  const production = process.env.VERCEL_ENV === 'production' && process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  return new URL(env('PUBLIC_URL', onVercel() && production ? `https://${production}` : ''));
+}
+
+// Vercel's Turso integration sets the TURSO_ names.
+export const databaseUrl = () => env('DATABASE_URL', env('TURSO_DATABASE_URL'));
+export const databaseToken = () => env('DATABASE_AUTH_TOKEN', env('TURSO_AUTH_TOKEN'));
 const isLocal = () => !onVercel() && ['localhost', '127.0.0.1'].includes(publicUrl().hostname);
+
+/** The Windows computer that runs mstsc for technicians on a Mac. Optional. */
+export const remoteControlHost = () => env('REMOTE_CONTROL_HOST');
 
 const entraSettings = ['ENTRA_TENANT_ID', 'ENTRA_CLIENT_ID', 'ENTRA_CLIENT_SECRET'];
 export const usesEntra = () => entraSettings.some((name) => env(name));
@@ -41,11 +56,15 @@ export function configProblems(): string[] {
     }
   }
 
-  const database = env('DATABASE_URL');
-  if (!database) problems.push('DATABASE_URL is missing.');
+  if (remoteControlHost() && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(remoteControlHost())) {
+    problems.push('REMOTE_CONTROL_HOST must be a full computer name, such as remote.school.local.');
+  }
+
+  const database = databaseUrl();
+  if (!database) problems.push('The database is missing. Connect Turso, or set DATABASE_URL.');
   else if (!database.startsWith('file:')) {
     if (!/^(libsql|https):\/\//.test(database)) problems.push('DATABASE_URL must be an encrypted libsql:// or https:// address.');
-    if (!env('DATABASE_AUTH_TOKEN')) problems.push('DATABASE_AUTH_TOKEN is missing.');
+    if (!databaseToken()) problems.push('DATABASE_AUTH_TOKEN is missing.');
   } else if (onVercel()) problems.push('DATABASE_URL must be a Turso address. Vercel does not keep files.');
   return problems;
 }

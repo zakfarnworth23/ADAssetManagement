@@ -10,11 +10,16 @@
   Run it again to update. It keeps your settings (.env) and your database (data).
 .PARAMETER CertificateThumbprint
   A certificate for HostName in the computer's Personal store.
+.PARAMETER EntraTenantId
+  With EntraClientId, fills in the sign-in settings on a first install. It asks for the secret.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$')][string]$HostName,
     [Parameter(Mandatory)][ValidatePattern('^[A-Fa-f0-9]{40}$')][string]$CertificateThumbprint,
+    [ValidatePattern('^[0-9a-fA-F-]{36}$')][string]$EntraTenantId,
+    [ValidatePattern('^[0-9a-fA-F-]{36}$')][string]$EntraClientId,
+    [ValidatePattern('^[^''\r\n]*$')][string]$OrganisationName = 'My School',
     [string]$Folder = 'C:\inetpub\AssetDesk',
     [string]$SiteName = 'AssetDesk'
 )
@@ -25,6 +30,11 @@ $project = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 function Invoke-Checked([string]$Command, [string[]]$Arguments) {
     & $Command @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Command failed with code $LASTEXITCODE." }
+}
+
+function Set-Setting([string]$Text, [string]$Name, [string]$Value) {
+    # Matches the line whether or not it is commented out. "$$" is a plain dollar sign in a replacement.
+    $Text -replace "(?m)^(# )?$Name=[^\r\n]*", ("$Name='$Value'".Replace('$', '$$'))
 }
 
 function Copy-Folder([string]$Name) {
@@ -70,17 +80,25 @@ New-Item -ItemType Directory -Path $Folder, "$Folder\data", "$Folder\logs" -Forc
 Copy-Folder 'dist-iis'
 Copy-Folder 'node_modules'
 Copy-Item (Join-Path $project 'package.json'), (Join-Path $PSScriptRoot 'web.config') $Folder -Force
-if (-not (Test-Path "$Folder\.env")) {
-    $settings = Get-Content (Join-Path $project '.env.example') -Raw -Encoding UTF8
-    $settings = $settings -replace '(?m)^PUBLIC_URL=[^\r\n]*', "PUBLIC_URL=https://$HostName" -replace '(?m)^ENVIRONMENT_NAME=[^\r\n]*', 'ENVIRONMENT_NAME='
-    [IO.File]::WriteAllText("$Folder\.env", $settings)
-}
-
 # Only administrators and this website can open the folder. The website can write only to data and logs.
 # *S-1-5-18 is SYSTEM and *S-1-5-32-544 is Administrators.
 $account = "IIS AppPool\$SiteName"
 Invoke-Checked 'icacls.exe' @($Folder, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', "${account}:(OI)(CI)RX", '/Q')
 foreach ($name in 'data', 'logs') { Invoke-Checked 'icacls.exe' @("$Folder\$name", '/grant:r', "${account}:(OI)(CI)M", '/Q') }
+
+if (-not (Test-Path "$Folder\.env")) {
+    $settings = Get-Content (Join-Path $project '.env.example') -Raw -Encoding UTF8
+    $settings = Set-Setting $settings 'PUBLIC_URL' "https://$HostName"
+    $settings = Set-Setting $settings 'ENVIRONMENT_NAME' ''
+    $settings = Set-Setting $settings 'ORG_NAME' $OrganisationName
+    if ($EntraTenantId -and $EntraClientId) {
+        $secure = Read-Host 'Paste the Entra client secret' -AsSecureString
+        $settings = Set-Setting $settings 'ENTRA_TENANT_ID' $EntraTenantId
+        $settings = Set-Setting $settings 'ENTRA_CLIENT_ID' $EntraClientId
+        $settings = Set-Setting $settings 'ENTRA_CLIENT_SECRET' (New-Object Net.NetworkCredential('', $secure)).Password.Trim()
+    }
+    [IO.File]::WriteAllText("$Folder\.env", $settings)
+}
 
 # The app does the signing in, through Entra ID, so IIS lets requests through as this website's own account.
 if (-not (Get-Website | Where-Object Name -eq $SiteName)) {

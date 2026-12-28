@@ -27,7 +27,30 @@ On each technician's PC, as administrator:
 
     .\Install-RemoteControl.ps1 -Domain school.local
 
-Then use Group Policy on the computers to be controlled:
+### Technicians on a Mac
+
+Windows App for Mac cannot join someone's live session: only `mstsc` can, and an RDP
+file has no setting for it. So a Windows computer does the joining, and the Mac shows
+its window.
+
+1. Choose a Windows Server that is always on and is **not** a domain controller. Two
+   technicians can use it at once for administration. For more, it needs Remote
+   Desktop Services licences.
+2. Turn on Remote Desktop, with a certificate the Macs trust, and allow only your
+   technicians to sign in. Require MFA through your VPN or gateway.
+3. On it, run `.\Install-RemoteControl.ps1 -Domain school.local -MacHost`
+4. Set `REMOTE_CONTROL_HOST` in the web app to its full name, then redeploy or restart.
+5. Put [Windows App](https://apps.apple.com/app/windows-app/id1295203466) on each Mac.
+
+**Start remote control** then downloads an RDP file and copies the computer's name.
+Open the file, sign in, and press Enter when it suggests the computer. The person is
+asked for permission in the same way.
+
+This is for technicians who *use* a Mac. A Mac cannot be controlled this way.
+
+### The computers to be controlled
+
+Then use Group Policy on them:
 
 | Setting | Value |
 |---|---|

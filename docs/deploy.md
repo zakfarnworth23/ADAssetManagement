@@ -27,6 +27,9 @@ In the [Entra admin centre](https://entra.microsoft.com):
 | Technician | Also add, edit, assign, export, print labels, start remote control |
 | Admin | Also manage the agent, read the audit log, sign everyone out |
 
+`guide/downloads/New-EntraApp.ps1` does all of this except steps 6 and 7. For stage:
+`.\New-EntraApp.ps1 -Address https://assetmanagement.stage.farnworth.org.uk -Name 'Asset Desk (stage)'`
+
 ## 2. Turso
 
 Create a database in a European region at [turso.tech](https://turso.tech), then

@@ -46,6 +46,34 @@ if ($env:TEST_SERVER) {
 
 [void](Get-Functions (Get-Content (Join-Path $PSScriptRoot '../deploy/iis/Install-Site.ps1') -Raw))
 Write-Host 'ok - the IIS installer parses'
+. ([scriptblock]::Create((Get-Functions (Get-Content (Join-Path $PSScriptRoot '../deploy/iis/Install-Site.ps1') -Raw))))
+$settings = Set-Setting (Get-Content (Join-Path $PSScriptRoot '../.env.example') -Raw) 'ENTRA_CLIENT_SECRET' 'a$1~#b'
+Assert ($settings -match "(?m)^ENTRA_CLIENT_SECRET='a\`$1~#b'\r?`$") 'the IIS installer saves a secret exactly'
+
+# The Entra ID script, with stand-ins for Microsoft Graph.
+$calls = @{}
+function Get-Module { $true }
+function Connect-MgGraph {}
+function Disconnect-MgGraph {}
+function Get-MgContext { @{ TenantId = 'tenant' } }
+function Get-MgApplication { param($Filter) }
+function Get-MgServicePrincipal { param($Filter) @{ Id = 'graph'; AppId = 'graph-app'; Oauth2PermissionScopes = @(@{ Id = '1'; Value = 'openid' }, @{ Id = '2'; Value = 'profile' }, @{ Id = '3'; Value = 'Mail.Read' }) } }
+function New-MgApplication { param($DisplayName, $SignInAudience, $AppRoles, $Web, $RequiredResourceAccess) $calls.app = $PSBoundParameters; @{ Id = 'object'; AppId = 'client' } }
+function New-MgServicePrincipal { param($AppId, [switch]$AppRoleAssignmentRequired) $calls.required = [bool]$AppRoleAssignmentRequired; @{ Id = 'service' } }
+function Invoke-MgGraphRequest { param($Method, $Uri, $Body) if ($Method -eq 'POST') { $calls.grant = $Body } else { @{ id = 'me'; displayName = 'Me' } } }
+function New-MgServicePrincipalAppRoleAssignedTo { param($ServicePrincipalId, $PrincipalId, $ResourceId, $AppRoleId) $calls.role = $AppRoleId }
+function Add-MgApplicationPassword { param($ApplicationId, $PasswordCredential) @{ SecretText = 'the-secret' } }
+$entra = Join-Path $PSScriptRoot '../guide/downloads/New-EntraApp.ps1'
+$shown = (& $entra -Address 'https://assets.school.org' 6>&1 | Out-String)
+Assert ($calls.app.SignInAudience -eq 'AzureADMyOrg' -and $calls.required) 'only assigned people in one organisation can sign in'
+Assert (($calls.app.Web.RedirectUris -join ' ') -eq 'https://assets.school.org/auth/callback https://assets.school.org/login') 'the redirect addresses match the app'
+Assert (@($calls.app.RequiredResourceAccess[0].ResourceAccess).Count -eq 2 -and $calls.grant.scope -eq 'openid profile') 'it asks only to read who signed in'
+Assert ($calls.role -eq ($calls.app.AppRoles | Where-Object { $_.Value -eq 'Admin' }).Id) 'the person who runs it is Admin'
+Assert ($shown -match 'the-secret') 'it prints the values'
+foreach ($bad in 'http://assets.school.org', 'https://assets.school.org/path') {
+    $refused = try { & $entra -Address $bad 6>$null; $false } catch { $true }
+    Assert $refused "refuses $bad"
+}
 
 $installer = Get-Content "$scripts/Install-RemoteControl.ps1" -Raw
 [void](Get-Functions $installer)
@@ -60,6 +88,14 @@ foreach ($link in 'assetdesk-remote://connect/evil.example', 'assetdesk-remote:/
     $refused = try { $r = Get-ComputerFromLink $link; "$r" -eq 'a.school.example' } catch { $true }
     Assert $refused "refuses $($link.Replace("`n", '\n'))"
 }
+foreach ($case in @('pc-01.school.example', ''), @('pc-02.evil.example', 'pc-01.school.example'), @('', 'PC-01.school.example')) {
+    function Get-Clipboard { $case[0] }
+    function Read-Host { $case[1] }
+    Assert ((Read-Computer) -eq 'pc-01.school.example') "from a Mac: copied '$($case[0])', typed '$($case[1])'"
+}
+function Get-Clipboard { 'pc-02.evil.example' }
+function Read-Host { 'pc-02.evil.example' }
+Assert $(try { [void](Read-Computer); $false } catch { $true }) 'from a Mac: refuses a computer outside the domain'
 $quser = @(' USERNAME              SESSIONNAME        ID  STATE   IDLE TIME  LOGON TIME',
     ' b.oneil               console             2  Active      none   28/12/2026 08:41',
     ' t.ward                                    3  Disc            1  28/12/2026 07:10',

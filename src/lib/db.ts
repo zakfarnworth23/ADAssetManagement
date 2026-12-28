@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Client, InArgs, InStatement } from '@libsql/client';
-import { env } from './env.ts';
+import { databaseToken, databaseUrl } from './env.ts';
 
 const schema = `
 CREATE TABLE IF NOT EXISTS people (
@@ -83,13 +83,13 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 let ready: Promise<Client> | undefined;
 
 async function open(): Promise<Client> {
-  const url = env('DATABASE_URL');
+  const url = databaseUrl();
   let client: Client;
   if (url.startsWith('file:')) {
     mkdirSync(dirname(url.slice(5)), { recursive: true });
     client = (await import('@libsql/client')).createClient({ url });
   } else {
-    client = (await import('@libsql/client/web')).createClient({ url, authToken: env('DATABASE_AUTH_TOKEN') });
+    client = (await import('@libsql/client/web')).createClient({ url, authToken: databaseToken() });
   }
   await client.executeMultiple(schema);
   return client;

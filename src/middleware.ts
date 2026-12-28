@@ -72,7 +72,11 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const problems = configProblems();
   if (problems.length) {
     console.error('Asset Desk is not set up safely:', problems.join(' '));
-    return protect(plain(503, 'Asset Desk is not set up yet. The server log says what is missing.'));
+    // This names the missing settings, which are public in the source code, and never their values.
+    return new Response(`Asset Desk is not set up yet.\n\nStill to do:\n${problems.map((p) => `- ${p}`).join('\n')}\n`, {
+      status: 503,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+    });
   }
   // Refuse every other address, including Vercel's own preview addresses.
   if (request.headers.get('host') !== publicUrl().host) return protect(plain(421, 'This address is not in use.'));

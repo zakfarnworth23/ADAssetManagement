@@ -50,15 +50,27 @@ const remote = document.querySelector('[data-remote]');
 remote?.addEventListener('click', async () => {
   const status = document.querySelector('[data-remote-status]');
   remote.disabled = true;
+  const mac = /Mac/.test(navigator.platform);
+  // Copy the name now, while the browser still counts this as part of the click.
+  const copied = mac ? navigator.clipboard?.writeText(remote.dataset.computer).then(() => true, () => false) : undefined;
   try {
     const response = await fetch('/api/remote', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ computer: remote.dataset.remote }),
+      body: JSON.stringify({ computer: remote.dataset.remote, mac }),
     });
     if (response.status === 401) return location.reload();
     const answer = await response.json();
     if (!response.ok) throw new Error(answer.error);
+    if (answer.file) {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([answer.file], { type: 'application/x-rdp' }));
+      link.download = 'Asset Desk remote control.rdp';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+      status.textContent = `Open the downloaded file with Windows App and sign in. When it asks for the computer, ${(await copied) ? 'paste' : 'type'} ${remote.dataset.computer}`;
+      return;
+    }
     status.textContent = 'Opening on your PC. If your browser asks, choose Open. If nothing happens, the helper is not installed on this PC.';
     location.href = answer.link;
   } catch (error) {

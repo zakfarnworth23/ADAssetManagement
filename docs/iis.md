@@ -24,7 +24,8 @@ In an elevated PowerShell window, in the project folder:
 
     .\deploy\iis\Install-Site.ps1 -HostName assets.school.local -CertificateThumbprint <thumbprint>
 
-Then edit `C:\inetpub\AssetDesk\.env`:
+To fill in sign-in at the same time, add `-EntraTenantId`, `-EntraClientId` and
+`-OrganisationName`. It asks for the client secret. Otherwise, edit `C:\inetpub\AssetDesk\.env`:
 
 - `ORG_NAME` and `ASSET_PREFIX`
 - `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID` and `ENTRA_CLIENT_SECRET` (remove the `#`)

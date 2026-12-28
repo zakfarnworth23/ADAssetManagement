@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { all, audit, getSetting, one, write, type Actor } from './db.ts';
 import { FormError } from './assets.ts';
+import { remoteControlHost } from './env.ts';
 
 export interface AgentStatus {
   at: string;
@@ -152,16 +153,40 @@ export async function listComputers(q: string, unregistered: boolean) {
 export const computerNamed = (name: string | null) =>
   name ? one<Computer>(`${select} WHERE c.active = 1 AND c.name = ?`, [name]) : Promise.resolve(undefined);
 
-/** Record the request, then return the link that opens the helper on the technician's PC. */
-export async function startRemoteControl(id: number, actor: Actor) {
+/**
+ * An RDP file for technicians on a Mac, where nothing can join a live session. It opens the
+ * helper on a Windows host, which does the joining. It names no computer and passes no
+ * arguments: the helper asks which one, and checks it.
+ */
+const macFile = (host: string) =>
+  [
+    `full address:s:${host}`,
+    'remoteapplicationmode:i:1',
+    'remoteapplicationprogram:s:||AssetDeskRemote',
+    'remoteapplicationname:s:Asset Desk remote control',
+    'disableremoteappcapscheck:i:1',
+    'enablecredsspsupport:i:1',
+    'prompt for credentials:i:1',
+    'authentication level:i:1', // Do not connect if the host can't prove who it is.
+    'redirectclipboard:i:1',
+    'redirectprinters:i:0',
+    'drivestoredirect:s:',
+    'audiomode:i:2',
+    '',
+  ].join('\r\n');
+
+/** Record the request, then return what opens the helper: a link on Windows, an RDP file on a Mac. */
+export async function startRemoteControl(id: number, mac: boolean, actor: Actor) {
+  const host = remoteControlHost();
+  if (mac && !host) throw new FormError('Remote control from a Mac is not set up yet. Ask your administrator to set REMOTE_CONTROL_HOST.');
   const computer = await one<Computer & { asset_id: number | null }>(
     `SELECT c.*, a.tag, a.id AS asset_id FROM computers c LEFT JOIN assets a ON a.hostname = c.name
      WHERE c.active = 1 AND c.id = ?`,
     [id],
   );
   if (!computer?.dns) throw new FormError('This computer has no network name in Active Directory.');
-  await write([audit(actor, `Requested remote control of ${computer.name}`, computer.asset_id)]);
-  return `assetdesk-remote://connect/${encodeURIComponent(computer.dns)}`;
+  await write([audit(actor, `Requested remote control of ${computer.name}${mac ? ' from a Mac' : ''}`, computer.asset_id)]);
+  return mac ? { file: macFile(host) } : { link: `assetdesk-remote://connect/${encodeURIComponent(computer.dns)}` };
 }
 
 export const countUnregistered = async () =>

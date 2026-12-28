@@ -86,8 +86,8 @@ const others = Object.entries(statuses).filter(([key]) => key !== asset.status &
       {tech && computer?.dns && (
         <section class="panel ink">
           <h2>Remote control</h2>
-          <p>Opens Remote Desktop on your PC and joins the live session on {computer.name}.</p>
-          <button class="button yellow" type="button" data-remote={computer.id}>Start remote control</button>
+          <p>Opens Remote Desktop and joins the live session on {computer.name}.</p>
+          <button class="button yellow" type="button" data-remote={computer.id} data-computer={computer.dns}>Start remote control</button>
           <p class="muted" data-remote-status role="status">The person using it is asked for permission first. Each request is recorded.</p>
         </section>
       )}

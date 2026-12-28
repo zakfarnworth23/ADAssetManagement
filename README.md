@@ -11,6 +11,7 @@ Host it on Vercel with a Turso database, or on your own Windows server with IIS.
 
 Work on `stage`. When it is right, merge `stage` into `prod`.
 
+- [docs/guide.md](docs/guide.md): the guided install website, for other organisations
 - [docs/deploy.md](docs/deploy.md): Entra ID, Turso and Vercel
 - [docs/iis.md](docs/iis.md): hosting on your own Windows server instead
 - [docs/windows.md](docs/windows.md): the domain controller agent and remote control
