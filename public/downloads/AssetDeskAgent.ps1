@@ -1,17 +1,22 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Reports Active Directory users and computers to Asset Desk.
+  Connects Active Directory, and the hardware details of its computers, to Asset Desk.
 .DESCRIPTION
-  Install it once on a domain controller, from an elevated PowerShell window:
+  Install it once on a domain controller, from an elevated Windows PowerShell window:
 
     .\AssetDeskAgent.ps1 -Install -ServerUrl https://assets.school.local
 
-  It asks for the token from the Agent page, then runs as a scheduled task under
-  the low-privilege NETWORK SERVICE account. It only reads Active Directory and
-  only makes outgoing connections. It never accepts commands from the web app.
+  It asks for the token from the Agent page, then shows your domain as a tree so you can
+  tick the OUs whose computers go in the register. It can also create a Group Policy that
+  has those computers read their own hardware details and hand them in.
 
-  Remove it with:  .\AssetDeskAgent.ps1 -Uninstall
+  It runs as a scheduled task under the low-privilege NETWORK SERVICE account and only makes
+  outgoing connections. The web app can ask it for one thing: fresh details of computers
+  that it already knows.
+
+  Choose the OUs again with:  .\AssetDeskAgent.ps1 -ChooseOUs
+  Remove it with:             .\AssetDeskAgent.ps1 -Uninstall
 .PARAMETER UserOU
   Only report users in these OUs. The default is the whole domain.
 .PARAMETER ComputerOU
@@ -24,16 +29,125 @@ param(
     [Parameter(ParameterSetName = 'Install')][string[]]$UserOU = @(),
     [Parameter(ParameterSetName = 'Install')][string[]]$ComputerOU = @(),
     [Parameter(ParameterSetName = 'Install')][ValidateRange(5, 1440)][int]$EveryMinutes = 60,
+    [Parameter(ParameterSetName = 'ChooseOUs', Mandatory)][switch]$ChooseOUs,
     [Parameter(ParameterSetName = 'Uninstall', Mandatory)][switch]$Uninstall
 )
 
 $ErrorActionPreference = 'Stop'
-$Version = '1.0.0'
+$Version = '1.1.0'
 $TaskName = 'Asset Desk Agent'
 $ProgramFolder = Join-Path $env:ProgramFiles 'AssetDesk'
 $DataFolder = Join-Path $env:ProgramData 'AssetDesk'
 $ConfigFile = Join-Path $DataFolder 'agent.json'
 $LogFile = Join-Path $DataFolder 'agent.log'
+$StateFile = Join-Path $DataFolder 'agent.state'
+$DevicesFolder = Join-Path $DataFolder 'Devices'
+$ShareName = 'AssetDesk$'
+$PolicyName = 'Asset Desk inventory'
+
+# Each computer runs this on itself. Source: agent/Get-DeviceDetails.ps1
+$DeviceScript = @'
+#Requires -Version 5.1
+# Asset Desk: reads this computer's own hardware details and hands them in. Group Policy runs it.
+# It changes nothing here, needs no password, and leaves out who is signed in and what is installed.
+param([Parameter(Mandatory)][string]$Share)
+
+$ErrorActionPreference = 'Stop'
+$folder = Join-Path $env:ProgramData 'AssetDesk'
+$memory = Join-Path $folder 'device.json'
+
+function Get-Quietly([scriptblock]$Read) { try { & $Read } catch { $null } }
+function Get-Class([string]$Class, [string]$Namespace = 'root\cimv2', [string]$Filter) {
+    $query = @{ ClassName = $Class; Namespace = $Namespace; OperationTimeoutSec = 30 }
+    if ($Filter) { $query.Filter = $Filter }
+    Get-Quietly { Get-CimInstance @query }
+}
+function ConvertTo-Day($Date) { if ($Date) { ([datetime]$Date).ToString('yyyy-MM-dd') } }
+function ConvertFrom-Codes($Codes) { -join ($Codes | Where-Object { $_ } | ForEach-Object { [char]$_ }) }
+
+function Get-Form($System, $Chassis) {
+    if ("$($System.Manufacturer) $($System.Model)" -match 'Virtual|VMware|KVM|QEMU|Xen|HVM|Parallels') { return 'Virtual machine' }
+    if ($System.DomainRole -ge 2) { return 'Server' }
+    if ($Chassis | Where-Object { $_ -in 30, 32 }) { return 'Tablet' }
+    if ($System.PCSystemType -eq 2 -or ($Chassis | Where-Object { $_ -in 8, 9, 10, 14, 31 })) { return 'Laptop' }
+    'Desktop'
+}
+
+function Get-Details {
+    $system = Get-Class Win32_ComputerSystem
+    $product = Get-Class Win32_ComputerSystemProduct | Select-Object -First 1
+    $bios = Get-Class Win32_BIOS | Select-Object -First 1
+    $enclosure = Get-Class Win32_SystemEnclosure | Select-Object -First 1
+    $os = Get-Class Win32_OperatingSystem
+    $cpu = @(Get-Class Win32_Processor)
+    $modules = @(Get-Class Win32_PhysicalMemory)
+    $tpm = Get-Class Win32_Tpm 'root\cimv2\Security\MicrosoftTpm' | Select-Object -First 1
+    $drive = Get-Class Win32_EncryptableVolume 'root\cimv2\Security\MicrosoftVolumeEncryption' "DriveLetter='$env:SystemDrive'"
+    $antivirus = Get-Class AntiVirusProduct 'root\SecurityCenter2' | Sort-Object { $_.displayName -match 'Defender' } | Select-Object -First 1
+    $battery = Get-Class Win32_Battery | Select-Object -First 1
+    $full = (Get-Class BatteryFullChargedCapacity 'root\wmi' | Measure-Object FullChargedCapacity -Sum).Sum
+    $designed = (Get-Class BatteryStaticData 'root\wmi' | Measure-Object DesignedCapacity -Sum).Sum
+    $build = Get-Quietly { Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' }
+    $updated = Get-Class Win32_QuickFixEngineering | ForEach-Object { Get-Quietly { $_.InstalledOn } } | Sort-Object | Select-Object -Last 1
+
+    $details = @{
+        manufacturer = $system.Manufacturer
+        # Lenovo puts a part number in Model, and the name people know in the product version.
+        model        = if ($system.Manufacturer -match 'Lenovo' -and "$($product.Version)" -match '[a-z]{3}') { $product.Version } else { $system.Model }
+        serial       = $bios.SerialNumber
+        form         = Get-Form $system $enclosure.ChassisTypes
+        biosVersion  = $bios.SMBIOSBIOSVersion
+        biosDate     = ConvertTo-Day $bios.ReleaseDate
+        assetTag     = $enclosure.SMBIOSAssetTag
+        board        = (Get-Class Win32_BaseBoard | Select-Object -First 1).Product
+        os           = @{
+            name = $os.Caption; version = $build.DisplayVersion; build = "$($os.BuildNumber).$($build.UBR)"
+            installed = ConvertTo-Day $os.InstallDate; updated = ConvertTo-Day $updated
+            started = if ($os.LastBootUpTime) { $os.LastBootUpTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
+        }
+        cpu          = @{
+            name = $cpu[0].Name; mhz = $cpu[0].MaxClockSpeed
+            cores = ($cpu | Measure-Object NumberOfCores -Sum).Sum; threads = ($cpu | Measure-Object NumberOfLogicalProcessors -Sum).Sum
+        }
+        memory       = @{
+            bytes = $(if ($modules) { ($modules | Measure-Object Capacity -Sum).Sum } else { $system.TotalPhysicalMemory })
+            slots = (Get-Class Win32_PhysicalMemoryArray | Measure-Object MemoryDevices -Sum).Sum
+            modules = @($modules | ForEach-Object { @{ bytes = $_.Capacity; mhz = $(if ($_.ConfiguredClockSpeed) { $_.ConfiguredClockSpeed } else { $_.Speed }); maker = $_.Manufacturer; slot = $_.DeviceLocator } })
+        }
+        graphics     = @(Get-Class Win32_VideoController | ForEach-Object { @{ name = $_.Name; resolution = $(if ($_.CurrentHorizontalResolution) { "$($_.CurrentHorizontalResolution) x $($_.CurrentVerticalResolution)" }) } })
+        disks        = @(Get-Class MSFT_PhysicalDisk 'root\Microsoft\Windows\Storage' | Where-Object BusType -ne 7 | ForEach-Object {
+                @{ name = $_.FriendlyName; bytes = $_.Size
+                    type = $(if ($_.BusType -eq 17) { 'NVMe SSD' } elseif ($_.MediaType -eq 4) { 'SSD' } elseif ($_.MediaType -eq 3) { 'Hard drive' } else { 'Drive' })
+                    health = @{ 0 = 'Healthy'; 1 = 'Warning'; 2 = 'Failing' }[[int]$_.HealthStatus] } })
+        volumes      = @(Get-Class Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { @{ letter = $_.DeviceID; bytes = $_.Size; free = $_.FreeSpace } })
+        network      = @(Get-Class Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=TRUE' | ForEach-Object { @{ name = $_.Description; mac = $_.MACAddress; addresses = @($_.IPAddress | Where-Object { $_ -notmatch '^fe80' }) } })
+        monitors     = @(Get-Class WmiMonitorID 'root\wmi' | ForEach-Object { @{ maker = ConvertFrom-Codes $_.ManufacturerName; name = ConvertFrom-Codes $_.UserFriendlyName; serial = ConvertFrom-Codes $_.SerialNumberID } })
+        security     = @{
+            tpm = $(if ($tpm) { "$($tpm.SpecVersion)".Split(',')[0].Trim() } else { 'None' })
+            secureBoot = Get-Quietly { [bool](Confirm-SecureBootUEFI) }
+            encrypted = $(if ($drive) { $drive.ProtectionStatus -eq 1 })
+            antivirus = $antivirus.displayName
+        }
+    }
+    if ($battery) {
+        $details.battery = @{ charge = $battery.EstimatedChargeRemaining; health = $(if ($designed -gt 0 -and $full -gt 0) { [math]::Round(100 * $full / $designed) }) }
+    }
+    $details
+}
+
+# Off the school network there is nowhere to hand it in, so try again next time.
+if (-not (Get-Quietly { Test-Path "$Share\inbox" })) { exit 0 }
+$last = Get-Quietly { Get-Content $memory -Raw | ConvertFrom-Json }
+$asked = Get-Quietly { (Get-Item "$Share\requests\$env:COMPUTERNAME").LastWriteTimeUtc.Ticks.ToString() }
+$age = if ($last.sent) { [datetime]::UtcNow - [datetime]::new([long]$last.sent) } else { [timespan]::MaxValue }
+if ($age.TotalHours -lt 24 -and $age.TotalHours -ge 0 -and (-not $asked -or $asked -eq $last.asked)) { exit 0 }
+
+$name = "$env:COMPUTERNAME.$([guid]::NewGuid().ToString('N'))"
+[IO.File]::WriteAllText("$Share\inbox\$name.tmp", (Get-Details | ConvertTo-Json -Depth 5 -Compress))
+Rename-Item "$Share\inbox\$name.tmp" "$name.json"
+New-Item -ItemType Directory -Path $folder -Force | Out-Null
+@{ sent = [datetime]::UtcNow.Ticks.ToString(); asked = $asked } | ConvertTo-Json | Set-Content $memory -Encoding UTF8
+'@
 
 function Assert-Administrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -53,6 +167,13 @@ function Write-Log([string]$Message) {
 function Get-FromEachOU([string[]]$OU, [scriptblock]$Search) {
     if (-not $OU) { return & $Search @{} }
     foreach ($base in $OU) { & $Search @{ SearchBase = $base } }
+}
+
+# --- What the agent does each time it runs ---
+
+function Test-Inside([string]$DN, $OUs) {
+    foreach ($ou in $OUs) { if ($DN.EndsWith(",$ou", [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    $false
 }
 
 function Get-Report($Config) {
@@ -84,6 +205,7 @@ function Get-Report($Config) {
             os        = [string]$_.OperatingSystem
             lastLogon = if ($_.LastLogonDate) { $_.LastLogonDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') } else { $null }
             enabled   = [bool]$_.Enabled
+            register  = Test-Inside $_.DistinguishedName $Config.RegisterOU
         }
     }
     @{
@@ -106,9 +228,9 @@ function Compress-Text([string]$Text) {
     , $output.ToArray()
 }
 
-function Send-Report($Config) {
+function Send-ToApp($Config, $Content) {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    $json = Get-Report $Config | ConvertTo-Json -Depth 4 -Compress
+    $json = $Content | ConvertTo-Json -Depth 8 -Compress
     $request = @{
         Uri             = "$($Config.ServerUrl)/api/report"
         Method          = 'Post'
@@ -130,17 +252,253 @@ function Send-Report($Config) {
     }
 }
 
-function Protect-DataFolder {
-    # Use SIDs, because these account names are translated on some systems.
+function Send-Report($Config) { Send-ToApp $Config (Get-Report $Config) }
+
+# Windows records which computer wrote each file. Believe a file only if it is about that computer.
+function Test-Writer([string]$Path, [string]$Computer) {
+    $owner = (Get-Acl $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value
+    # This domain controller writes to its own share as SYSTEM or an administrator.
+    if ($Computer -eq $env:COMPUTERNAME) { return $owner -in 'S-1-5-18', 'S-1-5-32-544' }
+    try { $owner -eq (Get-ADComputer $Computer).SID.Value } catch { $false }
+}
+
+function Read-Inbox {
+    foreach ($file in Get-ChildItem "$DevicesFolder\inbox" -File | Sort-Object LastWriteTime | Select-Object -First 200) {
+        if ($file.Extension -eq '.tmp' -and $file.LastWriteTime -gt (Get-Date).AddHours(-1)) { continue }
+        $item = $null
+        if ($file.Name -match '^([A-Za-z0-9-]{1,63})\.[0-9a-f]{32}\.json$' -and $file.Length -lt 200KB) {
+            $computer = $Matches[1]
+            if (Test-Writer $file.FullName $computer) {
+                try { $item = @{ computer = $computer; data = Get-Content $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } } catch { $item = $null }
+            }
+            if (-not $item) { Write-Log "Ignored $($file.Name): it was not written by that computer, or is damaged." }
+        }
+        [pscustomobject]@{ Path = $file.FullName; Item = $item }
+    }
+}
+
+# Leaves a note for each computer someone wants refreshed. Computers can read these but not write them.
+function Set-Requests([string[]]$Names) {
+    $wanted = @($Names | Where-Object { $_ -match '^[A-Za-z0-9-]{1,63}$' })
+    foreach ($old in Get-ChildItem "$DevicesFolder\requests" -File) { if ($old.Name -notin $wanted) { Remove-Item $old.FullName -Force } }
+    foreach ($name in $wanted) { if (-not (Test-Path "$DevicesFolder\requests\$name")) { New-Item -ItemType File -Path "$DevicesFolder\requests\$name" | Out-Null } }
+}
+
+function Invoke-Agent {
+    $config = Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $state = if (Test-Path $StateFile) { Get-Content $StateFile -Raw | ConvertFrom-Json } else { [pscustomobject]@{ reported = ''; wanted = '' } }
+
+    $files = @(if (Test-Path $DevicesFolder) { Read-Inbox })
+    $items = @($files | Where-Object Item | ForEach-Object { $_.Item })
+    $answer = Send-ToApp $config @{ items = $items }
+    $files | ForEach-Object { Remove-Item $_.Path -Force }
+    if ($items) { Write-Log "Sent the details of $($items.Count) computers." }
+    if (Test-Path $DevicesFolder) { Set-Requests @($answer.refresh) }
+
+    $due = -not $state.reported -or ([datetime]::UtcNow - [datetime]::new([long]$state.reported)).TotalMinutes -ge $config.EveryMinutes
+    if ($due -or "$($answer.report)" -ne $state.wanted) {
+        $result = Send-Report $config
+        Write-Log "Reported $($result.people) people and $($result.computers) computers."
+        @{ reported = [datetime]::UtcNow.Ticks.ToString(); wanted = "$($answer.report)" } | ConvertTo-Json | Set-Content $StateFile -Encoding UTF8
+    }
+}
+
+# --- Choosing OUs ---
+
+function Get-ParentDN([string]$DN) { $DN -replace '^(?:\\.|[^,\\])+,', '' }
+
+# Returns the domain as a TreeView, with the number of computers in and under each OU.
+function New-DomainTree([string[]]$Selected) {
+    Import-Module ActiveDirectory
+    Add-Type -AssemblyName System.Windows.Forms
+    $domain = Get-ADDomain
+    $places = @([pscustomobject]@{ DN = $domain.DistinguishedName; Name = "$($domain.DNSRoot) (everything)" }
+        [pscustomobject]@{ DN = $domain.ComputersContainer; Name = 'Computers (default folder)' })
+    $places += @(Get-ADOrganizationalUnit -Filter * | ForEach-Object { [pscustomobject]@{ DN = $_.DistinguishedName; Name = $_.Name } })
+    $counts = @{}
+    foreach ($computer in Get-ADComputer -Filter *) {
+        for ($dn = Get-ParentDN $computer.DistinguishedName; $dn -match ',DC='; $dn = Get-ParentDN $dn) { $counts[$dn] = 1 + $counts[$dn] }
+    }
+    $tree = New-Object Windows.Forms.TreeView
+    $tree.CheckBoxes = $true
+    $nodes = @{}
+    foreach ($place in $places | Sort-Object { $_.DN.Length }, Name) {
+        $count = [int]$counts[$place.DN]
+        $node = New-Object Windows.Forms.TreeNode "$($place.Name)   $count $(if ($count -eq 1) { 'computer' } else { 'computers' })"
+        $node.Tag = $place.DN
+        $nodes[$place.DN] = $node
+        $parent = $nodes[(Get-ParentDN $place.DN)]
+        if ($parent) { [void]$parent.Nodes.Add($node); $node.Checked = $parent.Checked } else { [void]$tree.Nodes.Add($node) }
+        if ($place.DN -in $Selected) { $node.Checked = $true }
+    }
+    $tree.ExpandAll()
+    # Ticking an OU takes everything inside it. Unticking one inside also unticks the OUs around it.
+    $tree.Add_AfterCheck({
+            param($sender, $change)
+            if ($change.Action -eq 'Unknown') { return }
+            $below = New-Object Collections.Stack (, @($change.Node.Nodes))
+            while ($below.Count) { $n = $below.Pop(); $n.Checked = $change.Node.Checked; foreach ($m in $n.Nodes) { $below.Push($m) } }
+            if (-not $change.Node.Checked) { for ($n = $change.Node.Parent; $n; $n = $n.Parent) { $n.Checked = $false } }
+        })
+    , $tree
+}
+
+# The highest ticked OUs. Everything under them is included, so listing it again would add nothing.
+function Get-Ticked($Nodes) { foreach ($node in $Nodes) { if ($node.Checked) { $node.Tag } else { Get-Ticked $node.Nodes } } }
+
+function New-PickerWindow($Tree) {
+    [Windows.Forms.Application]::EnableVisualStyles()
+    $form = New-Object Windows.Forms.Form
+    $form.Text = 'Asset Desk: choose OUs'
+    $form.Font = New-Object Drawing.Font 'Segoe UI', 10
+    $form.Size = New-Object Drawing.Size 620, 680
+    $form.MinimumSize = New-Object Drawing.Size 460, 420
+    $form.StartPosition = 'CenterScreen'
+    $form.TopMost = $true
+    $form.BackColor = 'White'
+    $title = New-Object Windows.Forms.Label
+    $title.Dock = 'Top'; $title.Height = 84; $title.BackColor = [Drawing.Color]::FromArgb(255, 210, 31); $title.Padding = '16,12,16,8'
+    $title.Text = "Tick the OUs whose computers go in the register.`nNew computers in them are added by themselves. Ticking an OU takes everything inside it."
+    $buttons = New-Object Windows.Forms.FlowLayoutPanel
+    $buttons.Dock = 'Bottom'; $buttons.Height = 60; $buttons.FlowDirection = 'RightToLeft'; $buttons.Padding = '10,10,10,10'
+    $save = New-Object Windows.Forms.Button
+    $save.Text = 'Use these OUs'; $save.DialogResult = 'OK'; $save.Size = '150,36'; $save.FlatStyle = 'Flat'
+    $save.BackColor = [Drawing.Color]::FromArgb(23, 24, 26); $save.ForeColor = 'White'
+    $cancel = New-Object Windows.Forms.Button
+    $cancel.Text = 'Cancel'; $cancel.DialogResult = 'Cancel'; $cancel.Size = '100,36'; $cancel.FlatStyle = 'Flat'
+    $buttons.Controls.AddRange(@($save, $cancel))
+    $Tree.Dock = 'Fill'; $Tree.BorderStyle = 'None'; $Tree.ItemHeight = 28; $Tree.ShowLines = $false
+    # The last one added is placed first, so the tree gets the space that is left.
+    $form.Controls.AddRange(@($Tree, $buttons, $title))
+    $form.AcceptButton = $save; $form.CancelButton = $cancel
+    $form
+}
+
+function Select-OUs([string[]]$Selected) {
+    try {
+        $tree = New-DomainTree $Selected
+        $window = New-PickerWindow $tree
+        $answer = $window.ShowDialog()
+        $window.Dispose()
+    }
+    catch [InvalidOperationException] {
+        throw 'This server cannot show windows (Server Core). Run the installer on a domain controller with a desktop.'
+    }
+    if ($answer -ne 'OK') { Write-Host 'No change was made to the chosen OUs.'; return $Selected }
+    @(Get-Ticked $tree.Nodes)
+}
+
+# --- Setting up ---
+
+function New-Rule([string]$Sid, $Rights, [string]$Inherit = 'ContainerInherit,ObjectInherit', [string]$Spread = 'None') {
+    # Use SIDs, because account names are translated on some systems.
+    New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $Sid), $Rights, $Inherit, $Spread, 'Allow')
+}
+
+function Set-FolderAccess([string]$Path, $Rules) {
     $acl = New-Object Security.AccessControl.DirectorySecurity
     $acl.SetAccessRuleProtection($true, $false)
-    $access = @{ 'S-1-5-18' = 'FullControl'; 'S-1-5-32-544' = 'FullControl'; 'S-1-5-20' = 'Modify' }
-    foreach ($sid in $access.Keys) {
-        $account = New-Object Security.Principal.SecurityIdentifier $sid
-        $rule = New-Object Security.AccessControl.FileSystemAccessRule($account, $access[$sid], 'ContainerInherit,ObjectInherit', 'None', 'Allow')
-        $acl.AddAccessRule($rule)
+    $Rules | ForEach-Object { $acl.AddAccessRule($_) }
+    Set-Acl -Path $Path -AclObject $acl
+}
+
+function Get-OwnRules { New-Rule 'S-1-5-18' FullControl; New-Rule 'S-1-5-32-544' FullControl; New-Rule 'S-1-5-20' Modify }
+
+# Computers can add a file to the inbox and see their own requests. They can't list, read or change
+# anything that another computer handed in.
+function New-DeviceShare([string]$DomainSid) {
+    $computers = "$DomainSid-515", "$DomainSid-516"
+    New-Item -ItemType Directory -Path "$DevicesFolder\inbox", "$DevicesFolder\requests" -Force | Out-Null
+    Set-FolderAccess $DevicesFolder @(Get-OwnRules; $computers | ForEach-Object { New-Rule $_ 'ReadAttributes,Traverse' None })
+    Set-FolderAccess "$DevicesFolder\requests" @(Get-OwnRules; $computers | ForEach-Object { New-Rule $_ ReadAndExecute })
+    Set-FolderAccess "$DevicesFolder\inbox" @(Get-OwnRules
+        $computers | ForEach-Object { New-Rule $_ 'CreateFiles,ReadAttributes,Traverse' None }
+        New-Rule 'S-1-3-0' Modify ObjectInherit InheritOnly)
+    if (-not (Get-SmbShare -Name $ShareName -ErrorAction SilentlyContinue)) {
+        $names = $computers | ForEach-Object { (New-Object Security.Principal.SecurityIdentifier $_).Translate([Security.Principal.NTAccount]).Value }
+        New-SmbShare -Name $ShareName -Path $DevicesFolder -ChangeAccess $names -EncryptData $true -CachingMode None | Out-Null
     }
-    Set-Acl -Path $DataFolder -AclObject $acl
+}
+
+function New-TaskXml([string]$Script, [string]$Share) {
+    $e = { param($t) [Security.SecurityElement]::Escape($t) }
+    $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Script`" -Share `"$Share`""
+    $now = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    @"
+<?xml version="1.0" encoding="utf-8"?>
+<ScheduledTasks clsid="{CC63F200-7309-4ba0-B154-A71CD118DBCC}"><TaskV2 clsid="{D8896631-B747-47a7-84A6-C155337F3BC8}" name="$PolicyName" image="2" changed="$now" uid="{$([guid]::NewGuid().ToString().ToUpper())}" userContext="0" removePolicy="0"><Properties action="U" name="$PolicyName" runAs="NT AUTHORITY\System" logonType="S4U"><Task version="1.2"><RegistrationInfo><Author>Asset Desk</Author><Description>Reads this computer's hardware details for the asset register.</Description></RegistrationInfo><Principals><Principal id="Author"><UserId>NT AUTHORITY\System</UserId><LogonType>S4U</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals><Settings><IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><ExecutionTimeLimit>PT10M</ExecutionTimeLimit><Priority>7</Priority></Settings><Triggers><TimeTrigger><Enabled>true</Enabled><StartBoundary>2026-01-01T00:00:00</StartBoundary><RandomDelay>PT1M</RandomDelay><Repetition><Interval>PT5M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition></TimeTrigger></Triggers><Actions Context="Author"><Exec><Command>%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe</Command><Arguments>$(& $e $arguments)</Arguments></Exec></Actions></Task></Properties></TaskV2></ScheduledTasks>
+"@
+}
+
+# Creates or updates the Group Policy, and links it to the chosen OUs.
+function Publish-Policy([string[]]$OUs, [string[]]$Before) {
+    Import-Module GroupPolicy
+    $domain = Get-ADDomain
+    $me = "$env:COMPUTERNAME.$($domain.DNSRoot)"
+    New-DeviceShare $domain.DomainSID.Value
+    $policy = Get-GPO -Name $PolicyName -Server $me -ErrorAction SilentlyContinue
+    if (-not $policy) { $policy = New-GPO -Name $PolicyName -Server $me -Comment 'Computers hand their hardware details to Asset Desk. Made by AssetDeskAgent.ps1.' }
+    $id = "{$($policy.Id.ToString().ToUpper())}"
+    $folder = "\\$me\SYSVOL\$($domain.DNSRoot)\Policies\$id"
+    New-Item -ItemType Directory -Path "$folder\Machine\AssetDesk", "$folder\Machine\Preferences\ScheduledTasks" -Force | Out-Null
+    Set-Content "$folder\Machine\AssetDesk\Get-DeviceDetails.ps1" $DeviceScript -Encoding UTF8
+    $script = "\\$($domain.DNSRoot)\SYSVOL\$($domain.DNSRoot)\Policies\$id\Machine\AssetDesk\Get-DeviceDetails.ps1"
+    Set-Content "$folder\Machine\Preferences\ScheduledTasks\ScheduledTasks.xml" (New-TaskXml $script "\\$me\$ShareName") -Encoding UTF8
+
+    # Tell Windows that this policy contains a scheduled task, and that it has changed.
+    $object = Get-ADObject "CN=$id,CN=Policies,CN=System,$($domain.DistinguishedName)" -Properties versionNumber -Server $me
+    $number = [int]$object.versionNumber + 1
+    Set-ADObject $object -Server $me -Replace @{
+        versionNumber = $number
+        gPCMachineExtensionNames = '[{00000000-0000-0000-0000-000000000000}{CAB54552-DEEA-4691-817E-ED4A4D1AFC72}][{AADCED64-746C-4633-A97C-D61349046527}{CAB54552-DEEA-4691-817E-ED4A4D1AFC72}]'
+    }
+    Set-Content "$folder\GPT.INI" "[General]`r`nVersion=$number" -Encoding ascii
+
+    foreach ($ou in $OUs) {
+        if ($ou -eq $domain.ComputersContainer) {
+            Write-Host 'Windows does not allow policies on the default Computers folder. Its computers go in the register, but without hardware details. Move them to an OU to get those.' -ForegroundColor Yellow
+            continue
+        }
+        $links = (Get-GPInheritance -Target $ou -Server $me).GpoLinks.DisplayName
+        if ($PolicyName -notin $links) { New-GPLink -Name $PolicyName -Target $ou -LinkEnabled Yes -Server $me | Out-Null }
+    }
+    foreach ($ou in $Before | Where-Object { $_ -notin $OUs -and $_ -ne $domain.ComputersContainer }) {
+        Remove-GPLink -Name $PolicyName -Target $ou -Server $me -ErrorAction SilentlyContinue | Out-Null
+    }
+    Write-Host "The Group Policy '$PolicyName' is in place. Computers pick it up within about two hours, or at once with: gpupdate"
+}
+
+function Set-RegisterOUs($Config) {
+    $before = @($Config.RegisterOU)
+    $Config.RegisterOU = @(Select-OUs $before)
+    if (-not $Config.RegisterOU) { Write-Host 'No OUs are ticked, so computers are listed on the Agent page but not added to the register.'; return }
+    $Config.RegisterOU | ForEach-Object { Write-Host "  $_" }
+    Write-Host 'Asset Desk can also read each computer''s maker, model, battery and so on. This makes a Group Policy and links it to those OUs.'
+    if ((Read-Host 'Create or update that Group Policy? (y/n)') -match '^y') { Publish-Policy $Config.RegisterOU $before }
+}
+
+function Save-Config($Config) { $Config | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8 }
+
+# A site with a certificate of its own making is not trusted here yet. Show it, and ask.
+function Confirm-Certificate([uri]$Site) {
+    $global:AssetDeskProblem = 'None'
+    $tcp = New-Object Net.Sockets.TcpClient $Site.Host, $Site.Port
+    try {
+        $stream = New-Object Net.Security.SslStream($tcp.GetStream(), $false, [Net.Security.RemoteCertificateValidationCallback] { param($s, $c, $chain, $problem) $global:AssetDeskProblem = "$problem"; $true })
+        $stream.AuthenticateAsClient($Site.Host, $null, [Security.Authentication.SslProtocols]::Tls12, $false)
+        $certificate = New-Object Security.Cryptography.X509Certificates.X509Certificate2 $stream.RemoteCertificate
+    }
+    finally { $tcp.Close() }
+    if ($global:AssetDeskProblem -eq 'None') { return }
+    if ($global:AssetDeskProblem -ne 'RemoteCertificateChainErrors') { throw "The certificate at $Site is not for that name ($($global:AssetDeskProblem))." }
+    if ($certificate.Subject -ne $certificate.Issuer) { throw "This server does not trust $($certificate.Issuer), which issued the certificate for $Site. Add its root certificate first." }
+    Write-Host "`nThis server does not trust the certificate at $Site yet." -ForegroundColor Yellow
+    Write-Host "Its fingerprint is:  $($certificate.Thumbprint)"
+    Write-Host 'On the app server, this shows the right one:'
+    Write-Host '  Import-Module WebAdministration; (Get-WebBinding AssetDesk).certificateHash'
+    if ((Read-Host 'Are they the same? Trust it? (y/n)') -notmatch '^y') { throw 'Stopped. Nothing was sent.' }
+    $store = New-Object Security.Cryptography.X509Certificates.X509Store 'Root', 'LocalMachine'
+    $store.Open('ReadWrite'); $store.Add($certificate); $store.Close()
 }
 
 function Install-Agent {
@@ -149,15 +507,17 @@ function Install-Agent {
     if (-not (Get-Module -ListAvailable ActiveDirectory)) {
         throw 'The ActiveDirectory module is missing. Run: Install-WindowsFeature RSAT-AD-PowerShell'
     }
+    Confirm-Certificate $ServerUrl
     $secure = Read-Host 'Paste the agent token' -AsSecureString
     $token = (New-Object Net.NetworkCredential('', $secure)).Password.Trim()
-    if (-not $token) { throw 'A token is needed. Create one on the Agent page of the web app.' }
+    if ($token -notmatch '^[A-Za-z0-9_-]{43}$') { throw "That is not an agent token: it has $($token.Length) characters, and a token has 43. Copy one from the Agent page of the web app." }
 
     $config = [pscustomobject]@{
         ServerUrl    = $ServerUrl.AbsoluteUri.TrimEnd('/')
         Token        = $token
         UserOU       = @($UserOU)
         ComputerOU   = @($ComputerOU)
+        RegisterOU   = @()
         EveryMinutes = $EveryMinutes
     }
     Write-Host 'Sending a first report...'
@@ -165,38 +525,51 @@ function Install-Agent {
     Write-Host "Accepted: $($result.people) people and $($result.computers) computers."
 
     New-Item -ItemType Directory -Path $ProgramFolder, $DataFolder -Force | Out-Null
-    Protect-DataFolder
-    $config | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8
+    if (Test-Path $ConfigFile) { $config.RegisterOU = @((Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json).RegisterOU) }
+    if (Test-Path $StateFile) { Remove-Item $StateFile -Force }
+    Set-FolderAccess $DataFolder @(Get-OwnRules)
+    Save-Config $config
+    Set-RegisterOUs $config
+    Save-Config $config
     $script = Join-Path $ProgramFolder 'AssetDeskAgent.ps1'
     if ($PSCommandPath -ne $script) { Copy-Item $PSCommandPath $script -Force }
 
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $action = New-ScheduledTaskAction -Execute $powershell -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`""
-    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes $EveryMinutes)
+    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 2)
     $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-20' -LogonType ServiceAccount -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
     Start-ScheduledTask -TaskName $TaskName
-    Write-Host "Installed. It reports every $EveryMinutes minutes. Log: $LogFile"
+    Write-Host "Installed. It checks Active Directory every $EveryMinutes minutes. Log: $LogFile"
 }
 
 function Uninstall-Agent {
     Assert-Administrator
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    foreach ($file in $ConfigFile, $LogFile, "$LogFile.old", (Join-Path $ProgramFolder 'AssetDeskAgent.ps1')) {
+    if (Get-SmbShare -Name $ShareName -ErrorAction SilentlyContinue) { Remove-SmbShare -Name $ShareName -Force }
+    foreach ($file in $ConfigFile, $StateFile, $LogFile, "$LogFile.old", (Join-Path $ProgramFolder 'AssetDeskAgent.ps1')) {
         if (Test-Path $file) { Remove-Item $file -Force }
     }
-    Write-Host 'The Asset Desk agent has been removed.'
+    Write-Host "The Asset Desk agent has been removed. If you made the Group Policy '$PolicyName', delete it in Group Policy Management."
 }
 
 if ($Install) { Install-Agent; return }
 if ($Uninstall) { Uninstall-Agent; return }
 
 if (-not (Test-Path $ConfigFile)) { throw 'The agent is not installed. Run this script with -Install.' }
-try {
-    $result = Send-Report (Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json)
-    Write-Log "Reported $($result.people) people and $($result.computers) computers."
+if ($ChooseOUs) {
+    Assert-Administrator
+    $config = Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not $config.PSObject.Properties['RegisterOU']) { $config | Add-Member RegisterOU @() }
+    Set-RegisterOUs $config
+    Save-Config $config
+    if (Test-Path $StateFile) { Remove-Item $StateFile -Force }
+    Start-ScheduledTask -TaskName $TaskName
+    Write-Host 'Saved.'
+    return
 }
+try { Invoke-Agent }
 catch {
     Write-Log "Failed: $($_.Exception.Message)"
     exit 1

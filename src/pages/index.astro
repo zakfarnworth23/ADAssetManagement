@@ -32,8 +32,9 @@ const ago = minutes >= 120 ? `${Math.round(minutes / 60)} hours` : `${minutes} m
 <Layout title="Overview" section="Overview">
   <div class="row between">
     <h1>{total} {total === 1 ? 'asset' : 'assets'}{chase > 0 && `, ${chase} to chase`}</h1>
-    {can(user, 'Technician') && <a class="button" href="/assets/new">Add asset</a>}
+    {can(user, 'Technician') && <div class="row">{agent && <form method="post" action="/refresh"><button class="button line">Refresh from computers</button></form>}<a class="button" href="/assets/new">Add asset</a></div>}
   </div>
+  {Astro.url.searchParams.has('refreshing') && <p class="note" role="status">Asked Active Directory and every computer for fresh details. They arrive over the next 10 minutes or so, and later for computers that are off.</p>}
   {total === 0 ? (
     <p>The register is empty. {can(user, 'Admin') && !token ? <>Add an asset, or <a href="/agent">connect Active Directory</a> to bring in your computers.</> : 'Add your first asset to start.'}</p>
   ) : (

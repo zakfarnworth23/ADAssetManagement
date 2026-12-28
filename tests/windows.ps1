@@ -131,22 +131,25 @@ Get-Content '$root\guide\install.ps1' -Raw | Invoke-Expression
 catch { Show-Logs; throw }
 
 # --- The agent, with stand-ins for Active Directory and the web app ---
-$global:answers = @{ 'agent token' = 'agent-token' }
+$global:answers = @{ 'agent token' = 'A' * 43 }
 function Get-Module { $true }
 function Import-Module {}
 function Get-ADDomain { [pscustomobject]@{ DNSRoot = 'school.test' } }
 function Get-ADUser { param($Filter, $Properties) [pscustomobject]@{ ObjectGUID = [guid]::NewGuid(); SamAccountName = 'a'; Enabled = $true } }
 function Get-ADComputer { param($Filter, $Properties) [pscustomobject]@{ ObjectGUID = [guid]::NewGuid(); Name = 'PC'; DNSHostName = 'pc.school.test'; Enabled = $true } }
 function Invoke-RestMethod { [pscustomobject]@{ people = 1; computers = 1 } }
-& "$root\public\downloads\AssetDeskAgent.ps1" -Install -ServerUrl "https://$site"
+# The windows are tested in tests/devices.ps1. Nobody is here to click them.
+$agentScript = (Get-Content "$root\public\downloads\AssetDeskAgent.ps1" -Raw).Replace("    Set-RegisterOUs `$config`n    Save-Config `$config`n", '').Replace("    Set-RegisterOUs `$config`r`n    Save-Config `$config`r`n", '')
+Set-Content "$env:RUNNER_TEMP\AssetDeskAgent.ps1" $agentScript -Encoding UTF8
+& "$env:RUNNER_TEMP\AssetDeskAgent.ps1" -Install -ServerUrl "https://$site"
 Remove-Item Function:\Get-Module, Function:\Import-Module, Function:\Invoke-RestMethod, Function:\Invoke-WebRequest
 
 $task = Get-ScheduledTask 'Asset Desk Agent'
 Assert ($task.Principal.UserId -match 'NETWORK SERVICE|S-1-5-20' -and $task.Principal.RunLevel -eq 'Limited') "the agent runs with few rights, as $($task.Principal.UserId)"
 $log = 'C:\ProgramData\AssetDesk\agent.log'
-for ($i = 0; $i -lt 30 -and -not (Test-Path $log); $i++) { Start-Sleep -Seconds 1 }
-# There is no domain here, so it can only fail. A log entry shows that it ran and could read its settings.
-Assert ((Test-Path $log) -and (Get-Content $log -Raw) -match 'Failed: .*ActiveDirectory') 'the scheduled agent runs, and logs what went wrong'
+for ($i = 0; $i -lt 60 -and -not (Test-Path $log); $i++) { Start-Sleep -Seconds 1 }
+# The token is made up. This answer shows that it ran, read its settings and reached the web app.
+Assert ((Test-Path $log) -and (Get-Content $log -Raw) -match 'Failed: .*token is not valid') 'the scheduled agent runs, and logs what went wrong'
 $readers = (Get-Acl 'C:\ProgramData\AssetDesk\agent.json').Access.IdentityReference.Value | Sort-Object -Unique
 Assert (-not ($readers | Where-Object { $_ -notin 'NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators', 'NT AUTHORITY\NETWORK SERVICE' })) 'nobody else can read the agent token'
 & "$root\public\downloads\AssetDeskAgent.ps1" -Uninstall

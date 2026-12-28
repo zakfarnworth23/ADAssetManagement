@@ -1,5 +1,5 @@
 // Fills an empty database with made-up people, computers and assets, for local work or stage.
-import { saveReport } from '../src/lib/agent.ts';
+import { saveInventory, saveReport } from '../src/lib/agent.ts';
 import { countAssets } from '../src/lib/assets.ts';
 import { write } from '../src/lib/db.ts';
 import { env } from '../src/lib/env.ts';
@@ -52,4 +52,22 @@ await write(
   ]),
 );
 console.log(`Added ${assets.length} assets, ${people.length} people and ${computers.length} computers.`);
+const gb = 1024 ** 3;
+const pc = (manufacturer: string, model: string, form: string, extra = {}) => ({
+  manufacturer, model, form, serial: `DEMO${model.length}${form.length}42`, biosVersion: '1.18.0', biosDate: '2026-05-12', board: '0J1K2L',
+  os: { name: 'Microsoft Windows 11 Education', version: '24H2', build: '26100.4652', installed: '2025-08-19', started: new Date(Date.now() - 3 * 86_400_000).toISOString(), updated: '2026-12-10' },
+  cpu: { name: '13th Gen Intel(R) Core(TM) i5-1345U', cores: 10, threads: 12, mhz: 1600 },
+  memory: { bytes: 16 * gb, slots: 2, modules: [{ bytes: 16 * gb, mhz: 5200, maker: 'Samsung', slot: 'DIMM A' }] },
+  graphics: [{ name: 'Intel Iris Xe Graphics', resolution: '1920 × 1080' }],
+  disks: [{ name: 'KIOXIA KBG50ZNS512G', bytes: 512e9, type: 'SSD', health: 'Healthy' }],
+  volumes: [{ letter: 'C:', bytes: 475 * gb, free: 291 * gb }],
+  network: [{ name: 'Intel Wi-Fi 6E AX211', mac: '3C:E9:F7:11:22:33', addresses: ['10.20.4.31'] }],
+  monitors: [{ maker: 'DEL', name: 'P2422H', serial: 'DEMO7788' }],
+  security: { tpm: '2.0', secureBoot: true, encrypted: true, antivirus: 'Microsoft Defender' }, ...extra,
+});
+await saveInventory([
+  { computer: 'MATHS-LT-04', data: pc('Dell Inc.', 'Latitude 5440', 'Laptop', { battery: { health: 88, charge: 73 } }) },
+  { computer: 'LIB-PC-02', data: pc('HP', 'HP ProDesk 400 G9', 'Desktop', { security: { tpm: '2.0', secureBoot: true, encrypted: false }, volumes: [{ letter: 'C:', bytes: 237 * gb, free: 14 * gb }] }) },
+  { computer: 'YR8-CB-11', data: pc('LENOVO', '300e Yoga Gen 4', 'Laptop', { battery: { health: 52, charge: 20 } }) },
+]);
 process.exit();

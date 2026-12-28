@@ -1,0 +1,85 @@
+---
+import DevicePicture from './DevicePicture.astro';
+import { agentStatus, type Computer, type Details } from '../lib/agent.ts';
+import { showDate, type Asset } from '../lib/assets.ts';
+import { brandOf } from '../lib/brands.ts';
+import { showBytes } from '../lib/inventory.ts';
+
+interface Props { asset: Asset; computer: Computer; details: Details & { waiting: boolean }; tech: boolean }
+const { asset, computer, details: { data, at, waiting }, tech } = Astro.props;
+const { os, cpu, memory, security, battery } = data;
+const maker = data.manufacturer ?? asset.manufacturer;
+const brand = brandOf(maker);
+const form = data.form ?? asset.category;
+const agent = at ? undefined : await agentStatus();
+
+const ago = (iso: string) => {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+  if (minutes < 2) return 'just now';
+  if (minutes < 120) return `${minutes} minutes ago`;
+  return minutes < 2880 ? `${Math.round(minutes / 60)} hours ago` : `${Math.round(minutes / 1440)} days ago`;
+};
+const day = (iso?: string) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? showDate(iso.slice(0, 10)) : '');
+const upDays = os?.started ? Math.floor((Date.now() - Date.parse(os.started)) / 86_400_000) : 0;
+
+const checks = [
+  security?.encrypted !== undefined && { ok: security.encrypted, yes: 'Drive encrypted', no: 'Drive not encrypted' },
+  security?.secureBoot !== undefined && { ok: security.secureBoot, yes: 'Secure Boot on', no: 'Secure Boot off' },
+  security?.tpm !== undefined && { ok: security.tpm !== 'None', yes: `TPM ${security.tpm}`, no: 'No TPM' },
+  security?.antivirus && { ok: true, yes: security.antivirus, no: '' },
+].filter((c) => !!c);
+
+const modules = memory?.modules ?? [];
+const tiles = [
+  { title: 'Processor', main: cpu?.name?.replace(/\((R|TM|C)\)/gi, '').replace(/ CPU.*| @.*/, ''), more: [cpu?.cores && `${cpu.cores} cores`, cpu?.threads && `${cpu.threads} threads`, cpu?.mhz && `${(cpu.mhz / 1000).toFixed(1)} GHz`] },
+  { title: 'Memory', main: showBytes(memory?.bytes, 1024), more: [modules.length > 0 && `${modules.length} of ${Math.max(memory?.slots ?? 0, modules.length)} slots used`, modules[0]?.mhz && `${modules[0].mhz} MHz`] },
+  { title: 'System', main: os?.name?.replace(/^Microsoft /, ''), more: [os?.version && `Version ${os.version}`, os?.build && `Build ${os.build}`] },
+  { title: 'Graphics', main: data.graphics?.[0]?.name, more: [data.graphics?.[0]?.resolution, ...(data.graphics?.slice(1).map((g) => g.name) ?? [])] },
+].filter((t) => t.main);
+
+const facts = [
+  ['Serial number', data.serial], ['Main board', data.board], ['Asset tag in BIOS', data.assetTag],
+  ['BIOS', [data.biosVersion, day(data.biosDate)].filter(Boolean).join(', ')],
+  ['Windows installed', day(os?.installed)], ['Last update', day(os?.updated)],
+  ['Last restarted', os?.started && `${day(os.started)}${upDays > 0 ? ` (${upDays} ${upDays === 1 ? 'day' : 'days'} ago)` : ''}`],
+].filter(([, value]) => value);
+---
+<section class="device">
+  <div class="device-top">
+    <div class="maker">
+      {brand ? <svg class="logo" viewBox="0 0 24 24" role="img" aria-label={brand.name} fill={brand.colour}><path d={brand.path} /></svg> : maker && <span class="wordmark">{maker}</span>}
+      <div>
+        <div class="big">{data.model ?? asset.model ?? computer.name}</div>
+        <div class="muted">{[brand?.name ?? maker, form, computer.name].filter(Boolean).join(' · ')}</div>
+      </div>
+    </div>
+    <DevicePicture form={form} />
+  </div>
+  {checks.length > 0 && <ul class="checks">{checks.map((c) => <li class:list={{ bad: !c.ok }}><svg viewBox="0 0 16 16" aria-hidden="true"><path d={c.ok ? 'M3 8.5l3.2 3L13 4.5' : 'M4 4l8 8M12 4l-8 8'} /></svg>{c.ok ? c.yes : c.no}</li>)}</ul>}
+  {tiles.length > 0 && <div class="tiles">{tiles.map((t) => <div><h3>{t.title}</h3><p>{t.main}</p><small>{t.more.filter(Boolean).join(' · ')}</small></div>)}</div>}
+  {(data.volumes || battery?.health !== undefined) && (
+    <div class="meters">
+      {data.volumes?.filter((v) => v.bytes).map((v) => {
+        const used = Math.min(100, Math.round(100 * (1 - (v.free ?? 0) / v.bytes!)));
+        return <div><div class="row between"><b>Drive {v.letter}</b><span>{showBytes(v.free, 1024)} free of {showBytes(v.bytes, 1024)}</span></div><svg class:list={['meter', { bad: used > 90 }]} viewBox="0 0 100 1" preserveAspectRatio="none" role="img" aria-label={`${used}% used`}><rect class="back" width="100" height="1" /><rect width={used} height="1" /></svg></div>;
+      })}
+      {battery?.health !== undefined && <div><div class="row between"><b>Battery health</b><span>{Math.min(100, Math.round(battery.health))}% of new</span></div><svg class:list={['meter', 'battery', { bad: battery.health < 60 }]} viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"><rect class="back" width="100" height="1" /><rect width={Math.min(100, battery.health)} height="1" /></svg></div>}
+    </div>
+  )}
+  {facts.length > 0 && <dl>{facts.map(([name, value]) => <div><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}
+  {(data.disks || data.network || data.monitors || modules.length > 0) && (
+    <details>
+      <summary>Drives, memory, network and monitors</summary>
+      <dl>
+        {data.disks?.map((d) => <div><dt>{d.type ?? 'Drive'}</dt><dd>{d.name}<br /><small>{[showBytes(d.bytes), d.health].filter(Boolean).join(' · ')}</small></dd></div>)}
+        {modules.map((m) => <div><dt>Memory{m.slot && `, ${m.slot}`}</dt><dd>{showBytes(m.bytes, 1024)}<br /><small>{[m.maker, m.mhz && `${m.mhz} MHz`].filter(Boolean).join(' · ')}</small></dd></div>)}
+        {data.network?.map((n) => <div><dt>{n.name ?? 'Network'}</dt><dd>{n.addresses?.join(', ')}<br /><small>{n.mac}</small></dd></div>)}
+        {data.monitors?.map((m) => <div><dt>Monitor</dt><dd>{[m.maker, m.name].filter(Boolean).join(' ')}<br /><small>{m.serial}</small></dd></div>)}
+      </dl>
+    </details>
+  )}
+  <div class="row between device-foot">
+    <span class="muted">{waiting ? 'Asked for fresh details. They arrive within about 10 minutes, or when the computer is next on.' : at ? `Read from the computer ${ago(at)}` : agent ? 'No hardware details yet. They arrive once this computer has the Asset Desk inventory policy.' : 'Connect the agent to read hardware details.'}</span>
+    {tech && <form method="post" action="/refresh"><input type="hidden" name="tag" value={asset.tag} /><button class="button line" disabled={waiting}>{waiting ? 'Waiting' : 'Refresh'}</button></form>}
+  </div>
+</section>

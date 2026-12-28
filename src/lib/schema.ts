@@ -1,4 +1,4 @@
-const tables = ['people', 'assets', 'audit', 'sessions', 'sign_ins', 'computers', 'settings'];
+const tables = ['people', 'assets', 'audit', 'sessions', 'sign_ins', 'computers', 'settings', 'inventory', 'refreshes'];
 
 /** The same tables for both databases. Times are text in UTC, as YYYY-MM-DD HH:MM:SS. */
 const schema = (id: string, now: string) => `
@@ -74,6 +74,15 @@ CREATE TABLE IF NOT EXISTS computers (
 );
 CREATE INDEX IF NOT EXISTS computers_name ON computers(lower(name));
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS inventory (
+  computer_id INTEGER PRIMARY KEY REFERENCES computers(id),
+  data TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS refreshes (
+  computer_id INTEGER PRIMARY KEY REFERENCES computers(id),
+  at TEXT NOT NULL
+);
 `;
 
 export const sqliteSchema = `

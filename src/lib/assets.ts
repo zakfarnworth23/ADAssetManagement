@@ -2,7 +2,7 @@ import { all, audit, ConflictError, one, write, type Actor, type Statement, type
 import { assetPrefix } from './env.ts';
 
 export const categories = [
-  'Laptop', 'Desktop', 'Tablet', 'Monitor', 'Projector', 'Interactive display',
+  'Laptop', 'Desktop', 'Tablet', 'Server', 'Virtual machine', 'Computer', 'Monitor', 'Projector', 'Interactive display',
   'Printer', 'Network', 'Phone', 'Camera', 'Peripheral', 'Other',
 ];
 
@@ -167,7 +167,7 @@ function readFields(form: FormData): Record<(typeof columns)[number], Value> {
   };
 }
 
-async function nextNumber(prefix: string) {
+export async function nextNumber(prefix: string) {
   const row = await one<{ n: number | null }>(
     `SELECT MAX(CASE WHEN length(tag) BETWEEN ? AND ? AND ltrim(substr(tag, ?), '0123456789') = ''
                 THEN CAST(substr(tag, ?) AS INTEGER) END) AS n
@@ -178,7 +178,7 @@ async function nextNumber(prefix: string) {
   return (row?.n ?? 0) + 1;
 }
 
-const isDuplicate = (error: unknown, column: 'tag' | 'hostname') =>
+export const isDuplicate = (error: unknown, column: 'tag' | 'hostname') =>
   new RegExp(`unique constraint.*assets_${column}\\b`, 'i').test(String(error));
 const hostnameTaken = (name: Value) => new FormError(`Another asset already has the computer name ${name}.`);
 

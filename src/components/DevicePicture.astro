@@ -1,0 +1,17 @@
+---
+interface Props { form?: string }
+const { form } = Astro.props;
+---
+<svg class="device-picture" viewBox="0 0 200 140" aria-hidden="true">
+  {form === 'Desktop' ? (
+    <g><rect x="22" y="14" width="112" height="76" rx="5" class="body" /><rect x="28" y="20" width="100" height="64" rx="2" class="screen" /><path d="M66 90h24l4 22H62z" class="shade" /><rect x="48" y="110" width="60" height="6" rx="3" class="body" /><rect x="146" y="26" width="38" height="90" rx="4" class="body" /><circle cx="165" cy="42" r="4" class="light" /><path d="M154 60h22M154 68h22M154 76h22" class="line" /></g>
+  ) : form === 'Tablet' ? (
+    <g><rect x="56" y="8" width="88" height="124" rx="9" class="body" /><rect x="62" y="16" width="76" height="104" rx="2" class="screen" /><circle cx="100" cy="126" r="2.5" class="light" /></g>
+  ) : form === 'Server' ? (
+    <g>{[14, 52, 90].map((y) => <g><rect x="22" y={y} width="156" height="32" rx="4" class="body" /><path d={`M34 ${y + 11}h70M34 ${y + 21}h70`} class="line" /><circle cx="150" cy={y + 16} r="4" class="light" /><circle cx="164" cy={y + 16} r="4" class="shade" /></g>)}</g>
+  ) : form === 'Virtual machine' ? (
+    <g><rect x="50" y="8" width="126" height="86" rx="5" class="shade" /><rect x="24" y="32" width="126" height="86" rx="5" class="body" /><rect x="30" y="46" width="114" height="66" rx="2" class="screen" /><circle cx="34" cy="39" r="2.5" class="light" /></g>
+  ) : (
+    <g><rect x="38" y="14" width="124" height="84" rx="6" class="body" /><rect x="45" y="21" width="110" height="70" rx="2" class="screen" /><path d="M20 102h160l8 14a5 5 0 0 1-4 7H16a5 5 0 0 1-4-7z" class="shade" /><rect x="82" y="102" width="36" height="5" rx="2.5" class="body" /></g>
+  )}
+</svg>

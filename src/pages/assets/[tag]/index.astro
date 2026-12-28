@@ -2,7 +2,8 @@
 import Layout from '../../../layouts/Layout.astro';
 import Label from '../../../components/Label.astro';
 import Status from '../../../components/Status.astro';
-import { computerNamed } from '../../../lib/agent.ts';
+import Device from '../../../components/Device.astro';
+import { computerDetails, computerNamed } from '../../../lib/agent.ts';
 import { assignAsset, FormError, getAsset, history, setStatus, showDate, showTime, statuses } from '../../../lib/assets.ts';
 import { can } from '../../../lib/auth.ts';
 
@@ -25,14 +26,15 @@ if (Astro.request.method === 'POST') {
   }
 }
 const [events, computer] = await Promise.all([history(asset.id), computerNamed(asset.hostname)]);
+const hardware = await computerDetails(computer?.id);
 const tech = can(Astro.locals.user, 'Technician');
 const details = [
   ['Category', asset.category],
   ['Computer name', asset.hostname],
-  ['Serial number', asset.serial],
+  ['Serial number', asset.serial !== hardware?.data.serial && asset.serial],
   ['Location', asset.location],
-  ['Make and model', [asset.manufacturer, asset.model].filter(Boolean).join(' ')],
-  ['System', computer?.os],
+  ['Make and model', !hardware?.at && [asset.manufacturer, asset.model].filter(Boolean).join(' ')],
+  ['System', !hardware?.at && computer?.os],
   ['Last signed in to domain', computer?.last_logon && showDate(computer.last_logon)],
   ['Warranty ends', showDate(asset.warranty_until)],
   ['Bought', showDate(asset.purchase_date)],
@@ -47,6 +49,7 @@ const others = Object.entries(statuses).filter(([key]) => key !== asset.status &
       <div class="row"><span class="plate">{asset.tag}</span><Status asset={asset} /></div>
       <h1>{asset.name}</h1>
       {error && <p class="error" role="alert">{error}</p>}
+      {computer && hardware && <Device asset={asset} computer={computer} details={hardware} tech={tech} />}
       <section class="ruled stack">
         {asset.holder ? (
           <div class="row between">

@@ -1,7 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { all, audit, getSetting, one, write, type Actor, type Statement, type Value } from './db.ts';
-import { FormError } from './assets.ts';
-import { remoteControlHost } from './env.ts';
+import { FormError, isDuplicate, nextNumber } from './assets.ts';
+import { assetPrefix, remoteControlHost } from './env.ts';
+import { cleanInventory, registerFields, type Inventory } from './inventory.ts';
 
 export interface AgentStatus {
   at: string;
@@ -11,6 +12,11 @@ export interface AgentStatus {
   minutes: number;
   people: number;
   computers: number;
+}
+
+export interface Details {
+  data: Inventory;
+  at: string;
 }
 
 export interface Computer {
@@ -130,7 +136,114 @@ export async function saveReport(report: Row) {
     putSetting('agent_domain', domain),
     putSetting('agent_status', JSON.stringify(status)),
   ]);
+  await registerComputers(machines.filter(({ row }) => row.register === true && row.enabled !== false).map(({ guid }) => guid));
   return status;
+}
+
+const agentActor: Actor = { name: 'Active Directory agent', ip: null };
+
+/** Add the computers in the chosen OUs to the register, unless they are already in it. */
+async function registerComputers(guids: string[]) {
+  if (!guids.length) return;
+  const wanted = new Set(guids);
+  const missing = (
+    await all<{ guid: string; name: string; os: string | null }>(
+      `SELECT c.guid, c.name, c.os FROM computers c LEFT JOIN assets a ON lower(a.hostname) = lower(c.name)
+       WHERE c.active = 1 AND a.id IS NULL ORDER BY c.name`,
+    )
+  ).filter((c) => wanted.has(c.guid));
+
+  for (let done = 0, attempt = 0; done < missing.length; ) {
+    const part = missing.slice(done, done + 100);
+    const prefix = assetPrefix();
+    const first = await nextNumber(prefix);
+    try {
+      await write(
+        part.flatMap((computer, i): Statement[] => {
+          const tag = prefix + String(first + i).padStart(5, '0');
+          const name = computer.name.toUpperCase();
+          return [
+            {
+              sql: 'INSERT INTO assets (tag, name, category, hostname) VALUES (?, ?, ?, ?)',
+              args: [tag, name, /server/i.test(computer.os ?? '') ? 'Server' : 'Computer', name],
+            },
+            {
+              sql: 'INSERT INTO audit (asset_id, actor, detail) SELECT id, ?, ? FROM assets WHERE tag = ?',
+              args: [agentActor.name, 'Added to the register from Active Directory', tag],
+            },
+          ];
+        }),
+      );
+      done += part.length;
+    } catch (error) {
+      // Someone added an asset at the same moment and took a number.
+      if (!isDuplicate(error, 'tag') || ++attempt > 5) throw error;
+    }
+  }
+}
+
+// --- Hardware details ---------------------------------------------------------
+// Each computer reads its own hardware and hands it to the agent, which passes it on here.
+
+/** Save what computers said about themselves. Returns the names of those someone wants refreshed. */
+export async function saveInventory(items: unknown) {
+  if (!Array.isArray(items) || items.length > 500) throw new ReportError('items must be a list of at most 500.');
+  for (const item of items as Row[]) {
+    const computer = await computerNamed(text(item?.computer, 63));
+    if (!computer) continue;
+    const data = cleanInventory(item.data);
+    const known = registerFields(data);
+    await write([
+      {
+        sql: `INSERT INTO inventory (computer_id, data, at) VALUES (?, ?, ?)
+              ON CONFLICT(computer_id) DO UPDATE SET data = excluded.data, at = excluded.at`,
+        args: [computer.id, JSON.stringify(data), new Date().toISOString()],
+      },
+      { sql: 'DELETE FROM refreshes WHERE computer_id = ?', args: [computer.id] },
+      {
+        // Fill in blanks, and never replace what a person typed.
+        sql: `UPDATE assets SET manufacturer = COALESCE(manufacturer, ?), model = COALESCE(model, ?), serial = COALESCE(serial, ?),
+                category = CASE WHEN category = 'Computer' THEN COALESCE(?, category) ELSE category END
+              WHERE lower(hostname) = lower(?)`,
+        args: [known.manufacturer, known.model, known.serial, known.category, computer.name],
+      },
+    ]);
+  }
+  await write([putSetting('agent_seen', new Date().toISOString())]);
+  const waiting = await all<{ name: string }>(
+    'SELECT c.name FROM refreshes r JOIN computers c ON c.id = r.computer_id WHERE c.active = 1 ORDER BY r.at LIMIT 5000',
+  );
+  return { refresh: waiting.map((c) => c.name), report: (await getSetting('report_wanted')) ?? null };
+}
+
+export async function computerDetails(computerId: number | undefined): Promise<(Details & { waiting: boolean }) | undefined> {
+  if (!computerId) return undefined;
+  const [saved, waiting] = await Promise.all([
+    one<{ data: string; at: string }>('SELECT data, at FROM inventory WHERE computer_id = ?', [computerId]),
+    one('SELECT 1 AS x FROM refreshes WHERE computer_id = ?', [computerId]),
+  ]);
+  return { data: saved ? JSON.parse(saved.data) : {}, at: saved?.at ?? '', waiting: Boolean(waiting) };
+}
+
+/** Ask for fresh details of one computer or, with no name, of Active Directory and every computer. */
+export async function requestRefresh(name: string | null, actor: Actor) {
+  const now = new Date().toISOString();
+  const ask = 'INSERT INTO refreshes (computer_id, at) SELECT id, ? FROM computers WHERE active = 1';
+  const once = 'ON CONFLICT(computer_id) DO NOTHING';
+  if (name) {
+    const computer = await computerNamed(name);
+    if (!computer) throw new FormError('That computer is not in Active Directory.');
+    await write([
+      { sql: `${ask} AND id = ? ${once}`, args: [now, computer.id] },
+      audit(actor, `Asked ${computer.name} for its details`),
+    ]);
+  } else {
+    await write([
+      { sql: `${ask} ${once}`, args: [now] },
+      putSetting('report_wanted', now),
+      audit(actor, 'Asked for everything to be refreshed'),
+    ]);
+  }
 }
 
 /** Save many rows in each statement, because the database is a network call away. */

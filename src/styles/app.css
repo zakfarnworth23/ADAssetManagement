@@ -126,3 +126,34 @@ td small { display: block; font-size: 14px; color: var(--muted); }
 }
 @media print { .top, .screen { display: none !important; } main { display: block; max-width: none; padding: 0; margin: 0; } }
 fieldset { border: 0; }
+
+.note { background: #fff4c2; padding: 12px 16px; border-radius: 6px; }
+
+.device { border: 2px solid var(--ink); border-radius: 12px; padding: clamp(18px, 3vw, 28px); display: flex; flex-direction: column; gap: 22px; }
+.device-top { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.maker { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; }
+.logo { width: 76px; height: 76px; flex: none; }
+.wordmark { font-size: 26px; font-weight: 800; }
+.device-picture { width: 150px; flex: none; }
+.device-picture .body { fill: var(--ink); } .device-picture .shade { fill: #5a5d63; }
+.device-picture .screen { fill: var(--yellow); } .device-picture .light { fill: var(--yellow); }
+.device-picture .line { stroke: #8d9097; stroke-width: 3; }
+.checks { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; }
+.checks li { display: flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 600; background: #dff1e4; color: #0d4a22; padding: 5px 12px 5px 9px; border-radius: 99px; }
+.checks li.bad { background: #f7dcda; color: #7c1610; }
+.checks svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px; }
+.tiles > div { background: #f3f3f4; border-radius: 8px; padding: 14px 16px; }
+.tiles h3, .tiles p { margin: 0; }
+.tiles h3 { font-size: 14px; font-weight: 600; color: var(--muted); }
+.tiles p { font-size: 19px; font-weight: 700; line-height: 1.25; margin-block: 3px; }
+.tiles small, .device dd small { font-size: 15px; font-weight: 400; color: var(--muted); }
+.meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 16px 24px; font-size: 15px; }
+.meter { display: block; width: 100%; height: 10px; border-radius: 5px; margin-top: 6px; fill: var(--ink); }
+.meter.battery { fill: #1d7a3c; } .meter.bad { fill: var(--red); }
+.meter .back { fill: #e1e2e4; }
+.device details dl { margin-top: 16px; }
+summary { cursor: pointer; font-weight: 600; min-height: 32px; }
+.device-foot { border-top: 1px solid var(--line); padding-top: 16px; }
+.button:disabled { opacity: 0.55; cursor: default; }
+@media (max-width: 640px) { .device-picture { width: 92px; } .logo { width: 56px; height: 56px; } }

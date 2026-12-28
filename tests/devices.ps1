@@ -1,0 +1,109 @@
+# Checks the hardware details, the inbox and the OU picker on a disposable Windows Server.
+$ErrorActionPreference = 'Stop'
+if (-not $env:GITHUB_ACTIONS) { throw 'This changes the computer it runs on. It is only for GitHub Actions.' }
+function Assert($Condition, $Name) { if (-not $Condition) { throw "FAILED: $Name" }; Write-Host "ok - $Name" }
+$root = Split-Path $PSScriptRoot
+$agent = "$root\public\downloads\AssetDeskAgent.ps1"
+$ast = [Management.Automation.Language.Parser]::ParseFile($agent, [ref]$null, [ref]$null)
+. ([scriptblock]::Create((($ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $false) | ForEach-Object { $_.Extent.Text }) -join "`n")))
+$embedded = $ast.Find({ $args[0] -is [Management.Automation.Language.AssignmentStatementAst] -and $args[0].Left.Extent.Text -eq '$DeviceScript' }, $true).Right.Expression.Value
+$source = (Get-Content "$root\agent\Get-DeviceDetails.ps1" -Raw).TrimEnd()
+Assert ($embedded.Replace("`r", '') -eq $source.Replace("`r", '')) 'the agent carries the current device script'
+
+$DataFolder = "$env:RUNNER_TEMP\data"; $DevicesFolder = "$DataFolder\Devices"; $LogFile = "$DataFolder\agent.log"
+$StateFile = "$DataFolder\agent.state"; $ConfigFile = "$DataFolder\agent.json"; $PolicyName = 'Asset Desk inventory'; $ShareName = 'AssetDesk$'
+New-Item -ItemType Directory "$DevicesFolder\inbox", "$DevicesFolder\requests" -Force | Out-Null
+
+# --- A real computer's details ---
+Set-Content "$env:RUNNER_TEMP\details.ps1" $embedded -Encoding UTF8
+$run = { & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\details.ps1" -Share $DevicesFolder; if ($LASTEXITCODE) { throw 'The device script failed.' } }
+& $run
+$files = @(Get-ChildItem "$DevicesFolder\inbox")
+Assert ($files.Count -eq 1 -and $files[0].Name -match "^$env:COMPUTERNAME\.[0-9a-f]{32}\.json$") 'a computer hands in one file'
+$json = Get-Content $files[0].FullName -Raw
+Write-Host $json
+$details = $json | ConvertFrom-Json
+Assert ($details.manufacturer -and $details.model -and $details.cpu.name -and $details.memory.bytes -gt 1GB -and $details.volumes[0].bytes -gt 1GB -and $details.os.name -match 'Windows') 'it knows its maker, model, processor, memory, drives and system'
+Assert ($details.form -eq 'Virtual machine') 'it knows what kind of machine it is'
+& $run
+Assert (@(Get-ChildItem "$DevicesFolder\inbox").Count -eq 1) 'it does not hand in details again the same day'
+Set-Requests @($env:COMPUTERNAME, '..\..\evil', 'C:\evil')
+Assert ((Get-ChildItem "$DevicesFolder\requests").Name -eq $env:COMPUTERNAME) 'the web app can only name computers'
+& $run
+Assert (@(Get-ChildItem "$DevicesFolder\inbox").Count -eq 2) 'it does when someone asks for a refresh'
+Set-Requests @()
+Assert (-not (Get-ChildItem "$DevicesFolder\requests")) 'finished requests are cleared'
+
+# --- Who wrote it? Local accounts stand in for computer accounts. ---
+$password = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
+foreach ($name in 'PCONE', 'PCTWO') { New-LocalUser $name -Password $password | Out-Null }
+New-LocalGroup 'TestComputers' | Out-Null
+Add-LocalGroupMember 'TestComputers' 'PCONE', 'PCTWO'
+$group = (Get-LocalGroup 'TestComputers').SID.Value
+function Get-ADComputer { param($Identity) if ($Identity) { [pscustomobject]@{ SID = (Get-LocalUser $Identity).SID } } }
+# The same access as New-DeviceShare gives, for the stand-in group.
+$text = ${function:New-DeviceShare}.ToString() -replace '\$computers = .*', "`$computers = @('$group')"
+& ([scriptblock]::Create($text)) 'unused'
+$share = "\\$env:COMPUTERNAME\AssetDesk$"
+Assert ((Get-SmbShare 'AssetDesk$').EncryptData) 'the share is encrypted'
+function Invoke-As([string]$Name, [scriptblock]$Do) {
+    $credential = New-Object Management.Automation.PSCredential "$env:COMPUTERNAME\$Name", $password
+    New-PSDrive -Name T -PSProvider FileSystem -Root $share -Credential $credential -Scope Global | Out-Null
+    try { & $Do } finally { Remove-PSDrive T -Force -Scope Global }
+}
+function Test-Works([scriptblock]$Do) { try { & $Do | Out-Null; $true } catch { $false } }
+Get-ChildItem "$DevicesFolder\inbox" | Remove-Item -Force
+$id = { [guid]::NewGuid().ToString('N') }
+Invoke-As 'PCONE' {
+    $script:honest = "PCONE.$(& $id).json"; $script:forged = "PCTWO.$(& $id).json"
+    Set-Content "T:\inbox\$honest.tmp" '{"model":"honest"}'; Rename-Item "T:\inbox\$honest.tmp" $honest
+    Set-Content "T:\inbox\$forged" '{"model":"forged"}'
+}
+Invoke-As 'PCTWO' {
+    Assert (-not (Test-Works { Get-ChildItem T:\inbox -ErrorAction Stop })) 'a computer cannot list what others handed in'
+    Assert (-not (Test-Works { Get-Content "T:\inbox\$honest" -ErrorAction Stop })) 'or read it'
+    Assert (-not (Test-Works { Set-Content "T:\inbox\$honest" 'x' -ErrorAction Stop })) 'or change it'
+    Assert (-not (Test-Works { Remove-Item "T:\inbox\$honest" -ErrorAction Stop })) 'or delete it'
+    Assert (-not (Test-Works { Set-Content 'T:\requests\PCONE' 'x' -ErrorAction Stop })) 'or make requests'
+}
+Set-Content "$DevicesFolder\inbox\PCONE.$(& $id).json" ('x' * 300KB)
+$items = @(Read-Inbox | Where-Object Item)
+Assert ($items.Count -eq 1 -and $items[0].Item.computer -eq 'PCONE' -and $items[0].Item.data.model -eq 'honest') 'only a file written by the computer it is about is believed'
+
+# --- One run of the agent ---
+$global:sent = @(); $global:reports = 0
+function Send-ToApp($Config, $Content) { $global:sent += , $Content; [pscustomobject]@{ refresh = @('PCTWO'); report = '2026-12-28T10:00:00Z' } }
+function Send-Report { $global:reports++; [pscustomobject]@{ people = 1; computers = 1 } }
+@{ ServerUrl = 'https://x'; EveryMinutes = 60; RegisterOU = @() } | ConvertTo-Json | Set-Content $ConfigFile
+Invoke-Agent; Invoke-Agent
+Assert ($sent[0].items.Count -eq 1 -and -not (Get-ChildItem "$DevicesFolder\inbox") -and (Get-ChildItem "$DevicesFolder\requests").Name -eq 'PCTWO') 'the agent passes details on, and passes requests back'
+Assert ($reports -eq 1) 'it reads Active Directory only when due or asked'
+
+# --- The policy ---
+$xml = [xml](New-TaskXml '\\corp.test\SYSVOL\x\Get-DeviceDetails.ps1' '\\dc01.corp.test\AssetDesk$')
+$task = $xml.ScheduledTasks.TaskV2.Properties.Task.OuterXml -replace '<Task version="1.2">', '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">' -replace '<UserId>.*?</UserId><LogonType>S4U</LogonType>', '<UserId>S-1-5-18</UserId>'
+$registered = Register-ScheduledTask -TaskName 'policy test' -Xml $task
+Assert ($registered.Actions[0].Arguments -match '-Share "\\\\dc01\.corp\.test\\AssetDesk\$"$') 'Windows accepts the scheduled task in the policy'
+
+# --- The domain tree ---
+function Import-Module {}
+function Get-ADDomain { [pscustomobject]@{ DistinguishedName = 'DC=corp,DC=test'; DNSRoot = 'corp.test'; ComputersContainer = 'CN=Computers,DC=corp,DC=test' } }
+$ous = [ordered]@{ 'Domain Controllers' = ''; 'School' = ''; 'Staff laptops' = 'OU=School,'; 'Classrooms' = 'OU=School,'; 'Room 1\, Maths' = 'OU=Classrooms,OU=School,'; 'Library' = 'OU=Classrooms,OU=School,'; 'Servers' = '' }
+function Get-ADOrganizationalUnit { param($Filter) foreach ($n in $ous.Keys) { [pscustomobject]@{ Name = $n.Replace('\,', ','); DistinguishedName = "OU=$n,$($ous[$n])DC=corp,DC=test" } } }
+function Get-ADComputer { param($Identity, $Filter)
+    1..12 | ForEach-Object { [pscustomobject]@{ DistinguishedName = "CN=M$_,OU=Room 1\, Maths,OU=Classrooms,OU=School,DC=corp,DC=test" } }
+    1..5 | ForEach-Object { [pscustomobject]@{ DistinguishedName = "CN=S$_,OU=Staff laptops,OU=School,DC=corp,DC=test" } }
+    [pscustomobject]@{ DistinguishedName = 'CN=DC01,OU=Domain Controllers,DC=corp,DC=test' } }
+$tree = New-DomainTree @('OU=Classrooms,OU=School,DC=corp,DC=test')
+$text = { param($Nodes) foreach ($n in $Nodes) { $n.Text; & $text $n.Nodes } }
+$all = & $text $tree.Nodes
+Assert ($tree.Nodes.Count -eq 1 -and $all -match '^School +17 computers' -and $all -match '^Room 1, Maths +12 computers' -and $all -match 'Domain Controllers +1 computer$') 'the tree matches the domain, with counts'
+Assert ((Get-Ticked $tree.Nodes) -eq 'OU=Classrooms,OU=School,DC=corp,DC=test') 'earlier choices are ticked, and the top one is enough'
+Assert ((Test-Inside 'CN=M1,OU=Room 1\, Maths,OU=Classrooms,OU=School,DC=corp,DC=test' (Get-Ticked $tree.Nodes)) -and -not (Test-Inside 'CN=S1,OU=Staff laptops,OU=School,DC=corp,DC=test' (Get-Ticked $tree.Nodes))) 'computers count as inside only where they are'
+$window = New-PickerWindow $tree
+$window.ShowInTaskbar = $false; $window.Show(); [Windows.Forms.Application]::DoEvents()
+$picture = New-Object Drawing.Bitmap $window.Width, $window.Height
+$window.DrawToBitmap($picture, (New-Object Drawing.Rectangle 0, 0, $window.Width, $window.Height))
+$picture.Save("$env:RUNNER_TEMP\picker.png")
+$window.Close()
+exit 0

@@ -1,6 +1,6 @@
 import { gunzipSync } from 'node:zlib';
 import type { APIRoute } from 'astro';
-import { checkAgentToken, ReportError, saveReport } from '../../lib/agent.ts';
+import { checkAgentToken, ReportError, saveInventory, saveReport } from '../../lib/agent.ts';
 
 const MAX_SIZE = 40 * 1024 * 1024;
 
@@ -17,6 +17,8 @@ export const POST: APIRoute = async ({ request }) => {
     return Response.json({ error: 'The report could not be read.' }, { status: 400 });
   }
   try {
+    // The agent sends one of two things: hardware details, or everyone in Active Directory.
+    if (report?.items) return Response.json(await saveInventory(report.items));
     const { people, computers } = await saveReport(report ?? {});
     return Response.json({ people, computers });
   } catch (error) {
