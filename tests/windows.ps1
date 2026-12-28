@@ -24,8 +24,8 @@ Import-Certificate -FilePath "$env:RUNNER_TEMP\site.cer" -CertStoreLocation Cert
 Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`r`n127.0.0.1 $site"
 
 # Stands in for the person at the keyboard. The secret has characters that are easy to get wrong.
-$answer = 'S3cret~$1.#_-x'
-function Read-Host { param($Prompt, [switch]$AsSecureString) if ($AsSecureString) { ConvertTo-SecureString $script:answer -AsPlainText -Force } else { '' } }
+$global:answer = 'S3cret~$1.#_-x'
+function Read-Host { param($Prompt, [switch]$AsSecureString) if ($AsSecureString) { ConvertTo-SecureString $global:answer -AsPlainText -Force } else { '' } }
 
 $install = @{
     HostName = $site; CertificateThumbprint = $certificate.Thumbprint; OrganisationName = 'Test School'
@@ -81,7 +81,7 @@ try {
     Assert ($node -and -not ($node | Where-Object LocalAddress -ne '127.0.0.1')) 'the app can be reached only through IIS'
 
     # Updating keeps the settings and the data.
-    $answer = 'must-not-be-asked'
+    $global:answer = 'must-not-be-asked'
     & "$root\deploy\iis\Install-Site.ps1" @install
     Assert ((Get-Page '/login').Status -eq 200) 'the site still opens after an update'
     Assert ((Get-Content "$folder\.env" -Raw) -eq $settings) 'an update keeps the settings'
@@ -89,7 +89,7 @@ try {
 catch { Show-Logs; throw }
 
 # --- The agent, with stand-ins for Active Directory and the web app ---
-$answer = 'agent-token'
+$global:answer = 'agent-token'
 function Get-Module { $true }
 function Import-Module {}
 function Get-ADDomain { [pscustomobject]@{ DNSRoot = 'school.test' } }
