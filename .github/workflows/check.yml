@@ -30,7 +30,7 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq samba samba-ad-dc winbind python3-samba
       # Ubuntu starts its own copies, which hold the same ports.
       - run: sudo systemctl stop samba-ad-dc smbd nmbd winbind || true
-      - run: sudo tests/samba.sh /tmp/dc && sudo chmod -R a+rX /tmp/dc
+      - run: sudo tests/samba.sh /tmp/dc
       - run: npm run test:ad
         env: { TEST_SAMBA_CERT: /tmp/dc/cert.pem }
       - run: pwsh tests/agent.test.ps1
