@@ -9,11 +9,12 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
-    "build:iis": "astro build --config astro.config.iis.mjs",
-    "start": "node dist-iis/server/entry.mjs",
+    "build:iis": "astro build --config astro.config.iis.mjs && node scripts/pack-iis.ts",
+    "start": "node release/dist-iis/server/entry.mjs",
     "check": "astro check",
     "test": "node --test tests/*.test.ts",
     "test:iis": "node --test tests/security.iis.ts",
+    "test:ad": "node --test tests/ad.test.ts",
     "demo-data": "node scripts/demo-data.ts"
   },
   "dependencies": {
@@ -24,6 +25,7 @@
     "@libsql/client": "^0.18.0",
     "astro": "^7.5.3",
     "bwip-js": "^4.11.4",
+    "ldapts": "^9.3.11",
     "openid-client": "^6.9.1",
     "pg": "^8.23.1"
   },
@@ -31,6 +33,7 @@
     "@astrojs/check": "^0.9.12",
     "@types/node": "^22.20.8",
     "@types/pg": "^8.23.1",
+    "@vercel/nft": "^1.11.23",
     "typescript": "^5.9.3"
   }
 }

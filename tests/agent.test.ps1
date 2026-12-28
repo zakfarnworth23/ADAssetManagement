@@ -44,8 +44,10 @@ if ($env:TEST_SERVER) {
     Assert ($message -like '*token is not valid*') 'a refused report says why'
 }
 
-[void](Get-Functions (Get-Content (Join-Path $PSScriptRoot '../deploy/iis/Install-Site.ps1') -Raw))
-Write-Host 'ok - the IIS installer parses'
+foreach ($file in 'deploy/iis/Setup.ps1', 'guide/install.ps1') {
+    [void](Get-Functions "function Test-Parses {}`n$(Get-Content (Join-Path $PSScriptRoot "../$file") -Raw)")
+    Write-Host "ok - $file parses"
+}
 . ([scriptblock]::Create((Get-Functions (Get-Content (Join-Path $PSScriptRoot '../deploy/iis/Install-Site.ps1') -Raw))))
 $settings = Set-Setting (Get-Content (Join-Path $PSScriptRoot '../.env.example') -Raw) 'ENTRA_CLIENT_SECRET' 'a$1~#b'
 Assert ($settings -match "(?m)^ENTRA_CLIENT_SECRET='a\`$1~#b'\r?`$") 'the IIS installer saves a secret exactly'

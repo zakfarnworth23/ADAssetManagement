@@ -27,11 +27,18 @@ const isLocal = () => !onVercel() && ['localhost', '127.0.0.1'].includes(publicU
 /** The Windows computer that runs mstsc for technicians on a Mac. Optional. */
 export const remoteControlHost = () => env('REMOTE_CONTROL_HOST');
 
+/**
+ * There is one way to sign in at a time, chosen by SIGN_IN: "entra" (the default), or "ad"
+ * for Active Directory passwords on your own server.
+ */
+const adSettings = ['AD_SERVERS', 'AD_NETBIOS', 'AD_BASE_DN', 'AD_ADMIN_GROUP'];
+export const usesDirectory = () => env('SIGN_IN').toLowerCase() === 'ad';
+
 const entraSettings = ['ENTRA_TENANT_ID', 'ENTRA_CLIENT_ID', 'ENTRA_CLIENT_SECRET'];
-export const usesEntra = () => entraSettings.some((name) => env(name));
+export const usesEntra = () => !usesDirectory() && entraSettings.some((name) => env(name));
 
 /** Password sign-in is a development convenience. It can't be turned on for a deployment. */
-export const usesLocalPassword = () => isLocal() && !usesEntra();
+export const usesLocalPassword = () => isLocal() && !usesEntra() && !usesDirectory();
 
 /** What is unsafe or missing. While this list has anything in it, the app refuses every request. */
 export function configProblems(): string[] {
@@ -45,7 +52,14 @@ export function configProblems(): string[] {
   if (url.protocol !== 'https:' && !isLocal()) problems.push('PUBLIC_URL must start with https://.');
   if (url.pathname !== '/' || url.search || url.hash) problems.push('PUBLIC_URL must be only the address, with no path.');
 
-  if (usesLocalPassword()) {
+  if (!['', 'entra', 'ad'].includes(env('SIGN_IN').toLowerCase())) problems.push('SIGN_IN must be entra or ad.');
+  if (usesDirectory()) {
+    if (onVercel()) problems.push('SIGN_IN=ad is only for your own server. Use Entra ID on Vercel.');
+    for (const name of adSettings) if (!env(name)) problems.push(`${name} is missing.`);
+    if (env('AD_SERVERS') && !/^[a-z0-9.-]+(:\d+)?(\s+[a-z0-9.-]+(:\d+)?)*$/i.test(env('AD_SERVERS'))) {
+      problems.push('AD_SERVERS must be server names with spaces between them, such as dc01.school.local. LDAPS is always used.');
+    }
+  } else if (usesLocalPassword()) {
     if (env('LOCAL_PASSWORD').length < 12) problems.push('LOCAL_PASSWORD needs at least 12 characters.');
   } else {
     for (const name of entraSettings) if (!env(name)) problems.push(`${name} is missing.`);

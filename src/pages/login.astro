@@ -1,7 +1,7 @@
 ---
 import Layout from '../layouts/Layout.astro';
-import { currentUser, localPasswordMatches, safeNext, signInProblems, startSession } from '../lib/auth.ts';
-import { usesEntra, usesLocalPassword } from '../lib/env.ts';
+import { currentUser, directoryPasswordSignIn, localPasswordMatches, safeNext, signInProblems, startSession } from '../lib/auth.ts';
+import { usesDirectory, usesEntra, usesLocalPassword } from '../lib/env.ts';
 
 const next = safeNext(Astro.url.searchParams.get('next'));
 if (await currentUser(Astro.cookies, null)) return Astro.redirect(next);
@@ -9,7 +9,13 @@ if (await currentUser(Astro.cookies, null)) return Astro.redirect(next);
 const problem = Astro.url.searchParams.get('problem') ?? '';
 let error = Object.hasOwn(signInProblems, problem) ? signInProblems[problem as keyof typeof signInProblems] : '';
 
-if (Astro.request.method === 'POST') {
+let username = '';
+if (Astro.request.method === 'POST' && usesDirectory()) {
+  const form = await Astro.request.formData();
+  username = String(form.get('username') ?? '').slice(0, 100);
+  error = (await directoryPasswordSignIn(Astro.cookies, username, String(form.get('password') ?? ''), Astro.locals.ip)) ?? '';
+  if (!error) return Astro.redirect(next, 303);
+} else if (Astro.request.method === 'POST') {
   if (!usesLocalPassword()) return new Response('That is not allowed.', { status: 405 });
   const password = String((await Astro.request.formData()).get('password') ?? '');
   if (localPasswordMatches(password)) {
@@ -26,6 +32,12 @@ if (Astro.request.method === 'POST') {
     {usesEntra() ? (
       <p>Use your school Microsoft account.</p>
       <div><a class="button" href={`/auth/start?next=${encodeURIComponent(next)}`}>Sign in with Microsoft</a></div>
+    ) : usesDirectory() ? (
+      <form method="post" class="stack">
+        <label class="field">School username<input name="username" value={username} required autocomplete="username" autocapitalize="none" spellcheck="false" /></label>
+        <label class="field">Password<input type="password" name="password" required autocomplete="current-password" /></label>
+        <div><button class="button">Sign in</button></div>
+      </form>
     ) : (
       <form method="post" class="stack">
         <label class="field">Local development password<input type="password" name="password" required autocomplete="current-password" /></label>

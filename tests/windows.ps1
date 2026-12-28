@@ -7,16 +7,27 @@ function Assert($Condition, $Name) { if (-not $Condition) { throw "FAILED: $Name
 $root = Split-Path $PSScriptRoot
 $site = 'assets.school.test'
 $folder = 'C:\inetpub\AssetDesk'
-Write-Host "Windows PowerShell $($PSVersionTable.PSVersion), Node $(& "$env:ProgramFiles\nodejs\node.exe" --version)"
+Write-Host "Windows PowerShell $($PSVersionTable.PSVersion), Node $(node --version)"
 
-# --- IIS ---
-Install-WindowsFeature Web-Server, Web-Mgmt-Console, Web-Scripting-Tools | Out-Null
-$msi = "$env:RUNNER_TEMP\httpplatformhandler.msi"
-Invoke-WebRequest 'https://go.microsoft.com/fwlink/?LinkId=690721' -OutFile $msi -UseBasicParsing
-$signature = Get-AuthenticodeSignature $msi
-Assert ($signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -match 'O=Microsoft Corporation') 'HttpPlatformHandler is signed by Microsoft'
-$setup = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/quiet', '/norestart' -Wait -PassThru
-Assert ($setup.ExitCode -in 0, 3010) "HttpPlatformHandler installs (code $($setup.ExitCode))"
+
+# --- The one-line install, with a stand-in for GitHub's latest release ---
+Push-Location $root
+& npm.cmd ci --no-audit --no-fund; if ($LASTEXITCODE) { throw 'npm ci failed' }
+& npm.cmd run build:iis; if ($LASTEXITCODE) { throw 'The build failed' }
+Pop-Location
+$zip = "$env:RUNNER_TEMP\release.zip"
+Compress-Archive "$root\release\*" $zip
+Write-Host "The release is $([math]::Round((Get-Item $zip).Length / 1MB)) MB"
+$digest = "sha256:$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())"
+$realDownload = Get-Command Invoke-WebRequest -CommandType Cmdlet
+function Invoke-RestMethod {
+    [pscustomobject]@{ tag_name = 'v-test'; assets = @([pscustomobject]@{ name = 'AssetDesk-Windows.zip'; digest = $global:digest; browser_download_url = 'release' }) }
+}
+function Invoke-WebRequest {
+    param($Uri, $OutFile, [switch]$UseBasicParsing)
+    if ($Uri -eq 'release') { Copy-Item $global:zip $OutFile } else { & $global:realDownload $Uri -OutFile $OutFile -UseBasicParsing }
+}
+$global:zip = $zip; $global:realDownload = $realDownload
 
 $certificate = New-SelfSignedCertificate -DnsName $site -CertStoreLocation Cert:\LocalMachine\My
 Export-Certificate -Cert $certificate -FilePath "$env:RUNNER_TEMP\site.cer" | Out-Null
@@ -24,14 +35,26 @@ Import-Certificate -FilePath "$env:RUNNER_TEMP\site.cer" -CertStoreLocation Cert
 Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`r`n127.0.0.1 $site"
 
 # Stands in for the person at the keyboard. The secret has characters that are easy to get wrong.
-$global:answer = 'S3cret~$1.#_-x'
-function Read-Host { param($Prompt, [switch]$AsSecureString) if ($AsSecureString) { ConvertTo-SecureString $global:answer -AsPlainText -Force } else { '' } }
-
-$install = @{
-    HostName = $site; CertificateThumbprint = $certificate.Thumbprint; OrganisationName = 'Test School'
-    EntraTenantId = [guid]::NewGuid().ToString(); EntraClientId = [guid]::NewGuid().ToString()
+$answer = 'S3cret~$1.#_-x'
+$global:answers = [ordered]@{
+    '^Web address' = $site; '^Your organisation' = 'Test School'; '^Number' = '2'
+    '^ENTRA_TENANT_ID' = [guid]::NewGuid().ToString(); '^ENTRA_CLIENT_ID' = [guid]::NewGuid().ToString(); '^ENTRA_CLIENT_SECRET' = $answer
 }
-& "$root\deploy\iis\Install-Site.ps1" @install
+function Read-Host {
+    param($Prompt, [switch]$AsSecureString)
+    $key = $global:answers.Keys | Where-Object { $Prompt -match $_ } | Select-Object -First 1
+    if (-not $key) { throw "Setup asked something unexpected: $Prompt" }
+    if ($AsSecureString) { ConvertTo-SecureString $global:answers[$key] -AsPlainText -Force } else { $global:answers[$key] }
+}
+$command = Get-Content "$root\guide\install.ps1" -Raw
+
+$global:digest = "sha256:$('0' * 64)"
+$refused = try { $command | Invoke-Expression; '' } catch { "$_" }
+Assert ($refused -match 'does not match' -and -not (Test-Path $folder)) 'a changed download is refused, and nothing is installed'
+$global:digest = $digest
+$command | Invoke-Expression
+Assert (-not (Get-ChildItem $env:ProgramFiles -Filter 'AssetDeskSetup-*')) 'the installer cleans up after itself'
+Assert ((& "$folder\node\node.exe" -p "require('tls').getCACertificates('system').some(c => new (require('crypto').X509Certificate)(c).fingerprint.replaceAll(':', '') === '$($certificate.Thumbprint)')") -eq 'true') 'the app trusts the certificates that Windows trusts'
 
 function Get-Page([string]$Path, [string]$Cookie, [string]$Method = 'GET') {
     $request = [Net.HttpWebRequest]::Create("https://$site$Path")
@@ -80,16 +103,16 @@ try {
     $node = Get-NetTCPConnection -State Listen | Where-Object { (Get-Process -Id $_.OwningProcess).Name -eq 'node' }
     Assert ($node -and -not ($node | Where-Object LocalAddress -ne '127.0.0.1')) 'the app can be reached only through IIS'
 
-    # Updating keeps the settings and the data.
-    $global:answer = 'must-not-be-asked'
-    & "$root\deploy\iis\Install-Site.ps1" @install
+    # Running the same command again updates it. It must ask only whether to.
+    $global:answers = @{ '^Asset Desk is already installed' = 'y' }
+    $command | Invoke-Expression
     Assert ((Get-Page '/login').Status -eq 200) 'the site still opens after an update'
     Assert ((Get-Content "$folder\.env" -Raw) -eq $settings) 'an update keeps the settings'
 }
 catch { Show-Logs; throw }
 
 # --- The agent, with stand-ins for Active Directory and the web app ---
-$global:answer = 'agent-token'
+$global:answers = @{ 'agent token' = 'agent-token' }
 function Get-Module { $true }
 function Import-Module {}
 function Get-ADDomain { [pscustomobject]@{ DNSRoot = 'school.test' } }
@@ -97,7 +120,7 @@ function Get-ADUser { param($Filter, $Properties) [pscustomobject]@{ ObjectGUID 
 function Get-ADComputer { param($Filter, $Properties) [pscustomobject]@{ ObjectGUID = [guid]::NewGuid(); Name = 'PC'; DNSHostName = 'pc.school.test'; Enabled = $true } }
 function Invoke-RestMethod { [pscustomobject]@{ people = 1; computers = 1 } }
 & "$root\public\downloads\AssetDeskAgent.ps1" -Install -ServerUrl "https://$site"
-Remove-Item Function:\Get-Module, Function:\Import-Module, Function:\Invoke-RestMethod
+Remove-Item Function:\Get-Module, Function:\Import-Module, Function:\Invoke-RestMethod, Function:\Invoke-WebRequest
 
 $task = Get-ScheduledTask 'Asset Desk Agent'
 Assert ($task.Principal.UserId -match 'NETWORK SERVICE|S-1-5-20' -and $task.Principal.RunLevel -eq 'Limited') "the agent runs with few rights, as $($task.Principal.UserId)"
@@ -124,3 +147,4 @@ Assert ($missing -match 'No live session was found') 'the installed helper expla
 & $helper -Uninstall
 Assert (-not (Test-Path 'HKLM:\SOFTWARE\Classes\assetdesk-remote') -and -not (Test-Path "$env:ProgramFiles\AssetDeskRemote\Open-RemoteControl.ps1")) 'the helper removes itself'
 Write-Host 'Everything works on this Windows Server.'
+exit 0

@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { AstroCookies } from 'astro';
 import * as oidc from 'openid-client';
 import { audit, one, write, type Actor } from './db.ts';
+import { accountName, directorySignIn } from './directory.ts';
 import { env, publicUrl } from './env.ts';
 
 export const roles = ['Viewer', 'Technician', 'Admin'] as const;
@@ -184,6 +185,52 @@ export function signOutUrl() {
   const url = new URL(`${authority()}/${env('ENTRA_TENANT_ID')}/oauth2/v2.0/logout`);
   url.searchParams.set('post_logout_redirect_uri', new URL('/login', publicUrl()).href);
   return url.href;
+}
+
+// --- Active Directory ---------------------------------------------------------
+
+// Stops password guessing, and stops a stranger locking people's domain accounts by guessing.
+const WINDOW = 15 * 60_000;
+const attempts = new Map<string, { count: number; until: number }>();
+
+function tooMany(key: string, limit: number) {
+  const now = Date.now();
+  for (const [k, a] of attempts) if (a.until < now) attempts.delete(k);
+  const attempt = attempts.get(key) ?? { count: 0, until: now + WINDOW };
+  // Count it before checking the password, so attempts sent together can't slip through.
+  attempt.count++;
+  attempts.set(key, attempt);
+  return attempt.count > limit;
+}
+
+/** Returns what went wrong, or undefined once the person is signed in. */
+export async function directoryPasswordSignIn(cookies: AstroCookies, typed: string, password: string, ip: string | null) {
+  const wrong = 'That username or password is not right.';
+  const username = accountName(typed);
+  // Say the same thing whatever is wrong, so nobody can find out which accounts exist.
+  if (tooMany(`ip ${ip}`, 30)) return 'Too many attempts. Wait 15 minutes and try again.';
+  if (!username || !password || password.length > 256) return wrong;
+  const key = `user ${username}`;
+  if (tooMany(key, 4)) return 'Too many attempts. Wait 15 minutes and try again.';
+
+  let person;
+  try {
+    person = await directorySignIn(username, password);
+  } catch (error) {
+    console.error('Active Directory sign-in failed:', error);
+    return 'Active Directory could not be reached. Please try again.';
+  }
+  if (!person) {
+    await write([audit({ name: username, ip }, 'Sign-in refused: wrong password, or the account is disabled or locked')]);
+    return wrong;
+  }
+  attempts.delete(key);
+  if (!person.role) {
+    await write([audit({ name: person.name, ip }, `Sign-in refused: ${username} has no role`)]);
+    return signInProblems.role;
+  }
+  await startSession(cookies, { name: person.name, username, role: person.role, ip });
+  return undefined;
 }
 
 // --- Local development --------------------------------------------------------

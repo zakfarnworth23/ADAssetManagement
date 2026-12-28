@@ -112,7 +112,7 @@ async function waitFor(port: number) {
 }
 
 function startApp(port: number, settings: Record<string, string>) {
-  const child = fork(join(import.meta.dirname, iis ? '../dist-iis/server/entry.mjs' : 'server.ts'), {
+  const child = fork(join(import.meta.dirname, iis ? '../release/dist-iis/server/entry.mjs' : 'server.ts'), {
     cwd: folder, silent: true,
     env: { PATH: process.env.PATH, PORT: String(port), HOST: '127.0.0.1', NODE_EXTRA_CA_CERTS: certFile, PUBLIC_URL: APP, DATABASE_URL: databaseUrl, ...settings },
   });

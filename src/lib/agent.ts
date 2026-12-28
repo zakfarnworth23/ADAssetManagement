@@ -125,6 +125,8 @@ export async function saveReport(report: Row) {
     { sql: 'UPDATE computers SET active = 0' },
     ...upsert('people', ['guid', 'username', 'name', 'email', 'department', 'title', 'active'], people),
     ...upsert('computers', ['guid', 'name', 'dns', 'os', 'last_logon', 'active'], computers),
+    // Someone whose account was just disabled should not keep an open session.
+    { sql: 'DELETE FROM sessions WHERE lower(username) IN (SELECT lower(username) FROM people WHERE active = 0)' },
     putSetting('agent_domain', domain),
     putSetting('agent_status', JSON.stringify(status)),
   ]);
