@@ -206,6 +206,9 @@ function Get-Report($Config) {
             ou        = Get-ParentDN $_.DistinguishedName
         }
     }
+    # Nothing at all until someone has chosen, so an early report can't undo a choice made elsewhere.
+    $register = $null
+    if ($null -ne $Config.RegisterOU) { $register = @($Config.RegisterOU | Where-Object { $_ }) }
     $domain = Get-ADDomain
     @{
         version   = $Version
@@ -216,8 +219,7 @@ function Get-Report($Config) {
         computers = @($computers)
         # For the tree on the Agent page.
         ous       = @($domain.DistinguishedName; $domain.ComputersContainer; Get-ADOrganizationalUnit -Filter * | ForEach-Object { $_.DistinguishedName }) | Where-Object { $_ }
-        # Nothing at all until someone has chosen, so an early report can't undo a choice made elsewhere.
-        register  = if ($null -ne $Config.RegisterOU) { , @($Config.RegisterOU | Where-Object { $_ }) }
+        register  = $register
         policy    = @($Config.PolicyOU | Where-Object { $_ })
     }
 }
