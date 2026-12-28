@@ -172,10 +172,7 @@ function Get-FromEachOU([string[]]$OU, [scriptblock]$Search) {
 
 # --- What the agent does each time it runs ---
 
-function Test-Inside([string]$DN, $OUs) {
-    foreach ($ou in $OUs) { if ($DN.EndsWith(",$ou", [StringComparison]::OrdinalIgnoreCase)) { return $true } }
-    $false
-}
+function Get-ParentDN([string]$DN) { $DN -replace '^(?:\\.|[^,\\])+,', '' }
 
 function Get-Report($Config) {
     Import-Module ActiveDirectory
@@ -206,16 +203,21 @@ function Get-Report($Config) {
             os        = [string]$_.OperatingSystem
             lastLogon = if ($_.LastLogonDate) { $_.LastLogonDate.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') } else { $null }
             enabled   = [bool]$_.Enabled
-            register  = Test-Inside $_.DistinguishedName $Config.RegisterOU
+            ou        = Get-ParentDN $_.DistinguishedName
         }
     }
+    $domain = Get-ADDomain
     @{
         version   = $Version
         host      = [Environment]::MachineName
-        domain    = [string](Get-ADDomain).DNSRoot
+        domain    = [string]$domain.DNSRoot
         minutes   = $Config.EveryMinutes
         users     = @($users)
         computers = @($computers)
+        # For the tree on the Agent page.
+        ous       = @($domain.DistinguishedName; $domain.ComputersContainer; Get-ADOrganizationalUnit -Filter * | ForEach-Object { $_.DistinguishedName }) | Where-Object { $_ }
+        register  = @($Config.RegisterOU | Where-Object { $_ })
+        policy    = @($Config.PolicyOU | Where-Object { $_ })
     }
 }
 
@@ -306,8 +308,6 @@ function Invoke-Agent {
 
 # --- Choosing OUs ---
 
-function Get-ParentDN([string]$DN) { $DN -replace '^(?:\\.|[^,\\])+,', '' }
-
 # Returns the domain as a TreeView, with the number of computers in and under each OU.
 function New-DomainTree([string[]]$Selected) {
     Import-Module ActiveDirectory
@@ -359,7 +359,7 @@ function New-PickerWindow($Tree) {
     $form.BackColor = 'White'
     $title = New-Object Windows.Forms.Label
     $title.Dock = 'Top'; $title.Height = 84; $title.BackColor = [Drawing.Color]::FromArgb(255, 210, 31); $title.Padding = '16,12,16,8'
-    $title.Text = "Tick the OUs whose computers go in the register.`nNew computers in them are added by themselves. Ticking an OU takes everything inside it."
+    $title.Text = "Tick the OUs whose computers belong in the register and should hand in their`nhardware details. Ticking an OU takes everything inside it."
     $buttons = New-Object Windows.Forms.FlowLayoutPanel
     $buttons.Dock = 'Bottom'; $buttons.Height = 60; $buttons.FlowDirection = 'RightToLeft'; $buttons.Padding = '10,10,10,10'
     $save = New-Object Windows.Forms.Button
@@ -475,7 +475,10 @@ function Set-RegisterOUs($Config) {
     if (-not $Config.RegisterOU) { Write-Host 'No OUs are ticked, so computers are listed on the Agent page but not added to the register.'; return }
     $Config.RegisterOU | ForEach-Object { Write-Host "  $_" }
     Write-Host 'Asset Desk can also read each computer''s maker, model, battery and so on. This makes a Group Policy and links it to those OUs.'
-    if ((Read-Host 'Create or update that Group Policy? (y/n)') -match '^y') { Publish-Policy $Config.RegisterOU $before }
+    if ((Read-Host 'Create or update that Group Policy? (y/n)') -match '^y') {
+        Publish-Policy $Config.RegisterOU @($Config.PolicyOU)
+        $Config.PolicyOU = $Config.RegisterOU
+    }
 }
 
 function Save-Config($Config) { $Config | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8 }
@@ -519,6 +522,7 @@ function Install-Agent {
         UserOU       = @($UserOU)
         ComputerOU   = @($ComputerOU)
         RegisterOU   = @()
+        PolicyOU     = @()
         EveryMinutes = $EveryMinutes
     }
     Write-Host 'Sending a first report...'
@@ -526,7 +530,10 @@ function Install-Agent {
     Write-Host "Accepted: $($result.people) people and $($result.computers) computers."
 
     New-Item -ItemType Directory -Path $ProgramFolder, $DataFolder -Force | Out-Null
-    if (Test-Path $ConfigFile) { $config.RegisterOU = @((Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json).RegisterOU) }
+    if (Test-Path $ConfigFile) {
+        $old = Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $config.RegisterOU = @($old.RegisterOU | Where-Object { $_ }); $config.PolicyOU = @($old.PolicyOU | Where-Object { $_ })
+    }
     if (Test-Path $StateFile) { Remove-Item $StateFile -Force }
     Set-FolderAccess $DataFolder @(Get-OwnRules)
     Save-Config $config
@@ -562,7 +569,6 @@ if (-not (Test-Path $ConfigFile)) { throw 'The agent is not installed. Run this 
 if ($ChooseOUs) {
     Assert-Administrator
     $config = Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
-    if (-not $config.PSObject.Properties['RegisterOU']) { $config | Add-Member RegisterOU @() }
     Set-RegisterOUs $config
     Save-Config $config
     if (Test-Path $StateFile) { Remove-Item $StateFile -Force }

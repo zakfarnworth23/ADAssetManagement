@@ -12,6 +12,8 @@ export interface AgentStatus {
   minutes: number;
   people: number;
   computers: number;
+  /** Where the Group Policy for hardware details is linked. */
+  policy: string[];
 }
 
 export interface Details {
@@ -115,6 +117,11 @@ export async function saveReport(report: Row) {
     };
   });
 
+  const ous = names(report.ous, 5000).filter((dn) => dn.includes('='));
+  const places = machines.flatMap(({ guid, row }) => {
+    const ou = text(row.ou, 1000);
+    return ou ? [{ guid, ou }] : [];
+  });
   const minutes = Number(report.minutes);
   const status: AgentStatus = {
     at: new Date().toISOString(),
@@ -124,6 +131,7 @@ export async function saveReport(report: Row) {
     minutes: minutes >= 5 && minutes <= 1440 ? minutes : 60,
     people: people.filter((p) => p.active).length,
     computers: computers.filter((c) => c.active).length,
+    policy: names(report.policy, 500),
   };
 
   await write([
@@ -133,25 +141,98 @@ export async function saveReport(report: Row) {
     ...upsert('computers', ['guid', 'name', 'dns', 'os', 'last_logon', 'active'], computers),
     // Someone whose account was just disabled should not keep an open session.
     { sql: 'DELETE FROM sessions WHERE lower(username) IN (SELECT lower(username) FROM people WHERE active = 0)' },
+    ...places.map(({ guid, ou }) => ({
+      sql: `INSERT INTO places (computer_id, ou) SELECT id, ? FROM computers WHERE guid = ?
+            ON CONFLICT(computer_id) DO UPDATE SET ou = excluded.ou`,
+      args: [ou, guid],
+    })),
+    putSetting('agent_ous', JSON.stringify(ous)),
+    // The first choice is made while installing the agent. After that, the Agent page decides.
+    { sql: 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING', args: ['register_ous', JSON.stringify(names(report.register, 500))] },
     putSetting('agent_domain', domain),
     putSetting('agent_status', JSON.stringify(status)),
   ]);
-  await registerComputers(machines.filter(({ row }) => row.register === true && row.enabled !== false).map(({ guid }) => guid));
+  await registerComputers();
   return status;
+}
+
+const names = (value: unknown, most: number) =>
+  Array.isArray(value) ? value.slice(0, most).flatMap((v) => text(v, 1000) ?? []) : [];
+
+// --- Which OUs go in the register ---------------------------------------------
+
+/** "OU=Library,OU=School,DC=x" is inside "OU=School,DC=x". */
+const inside = (place: string, ou: string) => {
+  const [a, b] = [place.toLowerCase(), ou.toLowerCase()];
+  return a === b || a.endsWith(`,${b}`);
+};
+
+const list = async (key: string): Promise<string[]> => JSON.parse((await getSetting(key)) ?? '[]');
+
+export interface Place {
+  dn: string;
+  name: string;
+  /** Computers here and in everything inside it. */
+  count: number;
+  chosen: boolean;
+  /** Whether computers here hand in their hardware details. */
+  policy: boolean;
+  children: Place[];
+}
+
+/** The domain as a tree, for choosing OUs. */
+export async function domainTree(): Promise<Place[]> {
+  const [dns, chosen, status, places] = await Promise.all([
+    list('agent_ous'), list('register_ous'), agentStatus(),
+    all<{ ou: string }>('SELECT p.ou FROM places p JOIN computers c ON c.id = p.computer_id WHERE c.active = 1'),
+  ]);
+  const counts = new Map<string, number>();
+  for (const { ou } of places) counts.set(ou.toLowerCase(), (counts.get(ou.toLowerCase()) ?? 0) + 1);
+  const nodes = new Map<string, Place>();
+  const roots: Place[] = [];
+  for (const dn of [...dns].sort((a, b) => a.length - b.length || a.localeCompare(b))) {
+    const [first, ...rest] = dn.split(/(?<!\\),/);
+    const parent = nodes.get(rest.join(',').toLowerCase());
+    const node: Place = {
+      dn,
+      name: parent ? first.replace(/^\w+=/, '').replace(/\\(.)/g, '$1') : dn.replace(/^DC=|,DC=/gi, (m) => (m.startsWith(',') ? '.' : '')),
+      count: counts.get(dn.toLowerCase()) ?? 0,
+      chosen: chosen.some((ou) => inside(dn, ou)),
+      policy: (status?.policy ?? []).some((ou) => inside(dn, ou)),
+      children: [],
+    };
+    nodes.set(dn.toLowerCase(), node);
+    (parent?.children ?? roots).push(node);
+  }
+  const total = (node: Place): number => (node.count += node.children.reduce((sum, child) => sum + total(child), 0));
+  roots.forEach(total);
+  return roots;
+}
+
+export async function chooseOUs(picked: string[], actor: Actor) {
+  const known = await list('agent_ous');
+  const valid = known.filter((dn) => picked.includes(dn));
+  // An OU inside a chosen one is already included.
+  const top = valid.filter((dn) => !valid.some((other) => other !== dn && inside(dn, other)));
+  await write([
+    putSetting('register_ous', JSON.stringify(top)),
+    audit(actor, `Chose the OUs for the register: ${top.length ? top.join('; ').slice(0, 1500) : 'none'}`),
+  ]);
+  return registerComputers();
 }
 
 const agentActor: Actor = { name: 'Active Directory agent', ip: null };
 
-/** Add the computers in the chosen OUs to the register, unless they are already in it. */
-async function registerComputers(guids: string[]) {
-  if (!guids.length) return;
-  const wanted = new Set(guids);
+/** Add the computers in the chosen OUs to the register, unless they are already in it. Returns how many. */
+async function registerComputers() {
+  const chosen = await list('register_ous');
+  if (!chosen.length) return 0;
   const missing = (
-    await all<{ guid: string; name: string; os: string | null }>(
-      `SELECT c.guid, c.name, c.os FROM computers c LEFT JOIN assets a ON lower(a.hostname) = lower(c.name)
+    await all<{ ou: string; name: string; os: string | null }>(
+      `SELECT p.ou, c.name, c.os FROM computers c JOIN places p ON p.computer_id = c.id LEFT JOIN assets a ON lower(a.hostname) = lower(c.name)
        WHERE c.active = 1 AND a.id IS NULL ORDER BY c.name`,
     )
-  ).filter((c) => wanted.has(c.guid));
+  ).filter((c) => chosen.some((ou) => inside(c.ou, ou)));
 
   for (let done = 0, attempt = 0; done < missing.length; ) {
     const part = missing.slice(done, done + 100);
@@ -180,6 +261,7 @@ async function registerComputers(guids: string[]) {
       if (!isDuplicate(error, 'tag') || ++attempt > 5) throw error;
     }
   }
+  return missing.length;
 }
 
 // --- Hardware details ---------------------------------------------------------

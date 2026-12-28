@@ -1,20 +1,31 @@
 ---
 import Layout from '../layouts/Layout.astro';
-import { agentStatus, createAgentToken, hasAgentToken, listComputers } from '../lib/agent.ts';
+import PlaceList from '../components/PlaceList.astro';
+import { agentStatus, chooseOUs, createAgentToken, domainTree, hasAgentToken, listComputers } from '../lib/agent.ts';
 import { showDate } from '../lib/assets.ts';
 import { publicUrl } from '../lib/env.ts';
 
 // The new token is shown once, in this answer only. It is never stored.
-const token = Astro.request.method === 'POST' ? await createAgentToken(Astro.locals.user) : '';
+let token = '';
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = form.get('action');
+  if (action === 'token') token = await createAgentToken(Astro.locals.user);
+  else if (action === 'ous') {
+    const added = await chooseOUs(form.getAll('ou').map(String), Astro.locals.user);
+    return Astro.redirect(`/agent?added=${added}#ous`, 303);
+  } else return new Response('That is not allowed.', { status: 400 });
+}
 const q = Astro.url.searchParams.get('q')?.trim().slice(0, 100) ?? '';
 const unregistered = Astro.url.searchParams.get('show') === 'unregistered';
-const [agent, hasToken, computers] = await Promise.all([agentStatus(), hasAgentToken(), listComputers(q, unregistered)]);
+const added = Astro.url.searchParams.get('added');
+const [agent, hasToken, computers, places] = await Promise.all([agentStatus(), hasAgentToken(), listComputers(q, unregistered), domainTree()]);
 ---
 <Layout title="Active Directory agent" section="Agent">
   <div class="columns">
     <section class="stack">
       <h1>{!agent ? 'Connect Active Directory' : agent.late ? `${agent.host} has stopped reporting` : `${agent.host} is reporting`}</h1>
-      <p>The agent only reads Active Directory and only sends data out. It never takes instructions from this app.</p>
+      <p>The agent only reads Active Directory and only sends data out. This app can ask it for one thing: fresh details of computers it already knows.</p>
       {agent && <dl>
         <div><dt>Last report</dt><dd>{new Date(agent.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London' })}</dd></div>
         <div><dt>Domain</dt><dd>{agent.domain}</dd></div>
@@ -39,11 +50,23 @@ const [agent, hasToken, computers] = await Promise.all([agentStatus(), hasAgentT
       {token && <div role="status"><b>New token. Copy it now, because it is not shown again:</b><code>{token}</code></div>}
       <div class="row">
         <a class="button yellow" href="/downloads/AssetDeskAgent.ps1" download>Download agent</a>
-        <form method="post" action="/agent"><button class="button line">New token</button></form>
+        <form method="post" action="/agent"><button class="button line" name="action" value="token">New token</button></form>
       </div>
       {hasToken && !token && <p class="muted">A new token stops the current one working.</p>}
     </section>
   </div>
+  {places.length > 0 && (
+    <section id="ous" class="stack ruled">
+      <h2>Devices to add by themselves</h2>
+      <p>Tick the OUs whose computers belong in the register. New ones are added as they appear. Unticking an OU keeps what is already there.</p>
+      {added !== null && /^\d+$/.test(added) && <p class="note" role="status">Saved. {added === '0' ? 'There was nothing new to add.' : `${added} ${added === '1' ? 'computer was' : 'computers were'} added.`}</p>}
+      <form method="post" action="/agent" class="stack">
+        <div class="tree" data-tree><PlaceList places={places} /></div>
+        <div><button class="button" name="action" value="ous">Save and add devices</button></div>
+      </form>
+      <p class="muted">To get hardware details from more OUs, run <b>AssetDeskAgent.ps1 -ChooseOUs</b> on the domain controller. This page can't change that, so a break-in here could never reach your computers.</p>
+    </section>
+  )}
   <section id="computers" class="stack">
     <h2>Computers in Active Directory</h2>
     <form class="row filters">

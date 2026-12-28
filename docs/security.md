@@ -13,8 +13,12 @@
   can be ended at once. Cookies are `__Host-`, HttpOnly and Secure.
 - **No cross-site use.** Form posts must come from this app's own address, and the
   content security policy allows no inline or outside scripts.
-- **The domain controller takes no orders.** The agent only makes outgoing calls. Its
-  token can only deliver a report, and works for one domain.
+- **The domain controller takes almost no orders.** The agent only makes outgoing calls. The
+  app can ask it for one thing: fresh details of computers it already reported. It cannot
+  send commands, or choose which computers run the inventory script. The token can only
+  deliver reports, and works for one domain.
+- **No account can log in to every computer.** Each computer reads itself and hands the
+  result in. It cannot see or fake another's.
 - **Remote control uses the technician's own Windows rights.** The app holds no
   Windows password. The helper opens only computers in your domain.
 - **A private database.** Supabase publishes its `public` schema through a web API. These

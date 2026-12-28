@@ -19,7 +19,10 @@ await saveReport({
   users: people.map(([username, name, department, title], i) => ({
     guid: guid(i + 1), username, name, department, title, enabled: username !== 't.ward',
   })),
+  ous: ['DC=school,DC=example', ...['CN=Computers', 'OU=Servers', 'OU=School', 'OU=Classrooms,OU=School', 'OU=Maths,OU=Classrooms,OU=School', 'OU=Science,OU=Classrooms,OU=School', 'OU=Library,OU=School'].map((ou) => `${ou},DC=school,DC=example`)],
+  policy: ['OU=School,DC=school,DC=example'],
   computers: computers.map((name, i) => ({
+    ou: `${name.startsWith('MATHS') ? 'OU=Maths,OU=Classrooms,OU=School' : name.startsWith('LIB') ? 'OU=Library,OU=School' : name.startsWith('SCI') ? 'OU=Science,OU=Classrooms,OU=School' : 'CN=Computers'},DC=school,DC=example`,
     guid: guid(i + 101), name, dns: `${name}.school.example`, os: 'Windows 11 Education',
     lastLogon: new Date().toISOString(), enabled: true,
   })),

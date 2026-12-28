@@ -26,7 +26,7 @@ const tech = can(user, 'Technician');
     {tech && <div class="row"><a class="button line" href={`/export.csv?${params}`}>Export CSV</a><a class="button" href="/assets/new">Add asset</a></div>}
   </div>
   <form class="row filters">
-    <label class="field">Search<input name="q" value={filters.q} placeholder="Name, serial, person or room" /></label>
+    <label class="field">Search<input name="q" value={filters.q} placeholder="Name, ID, serial, person or room" /></label>
     <label class="field">Status<select name="status" data-submit-on-change><option value="">Any status</option>{Object.entries(statuses).map(([key, name]) => <option value={key} selected={key === filters.status}>{name}</option>)}</select></label>
     <label class="field">Category<select name="category" data-submit-on-change><option value="">All categories</option>{categories.map((c) => <option selected={c === filters.category}>{c}</option>)}</select></label>
   </form>

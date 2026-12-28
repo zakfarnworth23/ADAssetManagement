@@ -142,12 +142,13 @@ ENTRA_CLIENT_SECRET</pre><button type="button" data-copy>Copy</button></div></li
       </section>
       <section class="stack" id="agent" data-step="Active Directory" hidden>
         <h2 tabindex="-1">Connect your domain controller</h2>
-        <p>The agent sends the names of people and computers to your app every hour. It only reads Active Directory, and it never takes instructions from the app.</p>
+        <p>The agent sends the names of people and computers to your app every hour. It only reads Active Directory. The app can ask it for fresh details of a computer, and nothing else.</p>
         <ol class="plain">
           <li>In your app, open <a data-app="/agent" target="_blank" rel="noopener">Agent</a>. Choose <b>Download agent</b>, then <b>New token</b>.</li>
           <li>Copy the script to a domain controller. In an administrator PowerShell window there:<div class="command"><pre>Unblock-File .\AssetDeskAgent.ps1
 .\AssetDeskAgent.ps1 -Install -ServerUrl https://<span data-fill="address"></span></pre><button type="button" data-copy>Copy</button></div></li>
-          <li>Paste the token when it asks. It then says how many people and computers it sent.</li>
+          <li>If it shows a certificate fingerprint, check that it matches the one the installer showed. Then paste the token.</li>
+          <li>Tick the OUs whose computers belong in the register, and let it create the Group Policy. Each computer then hands in its own maker, model and hardware once a day. Nothing is installed on them.</li>
         </ol>
         <details><summary>Send only some people, such as staff</summary><p>Add the OUs you want to the end of the command. Pupils’ names are personal data, so send only what you need.</p><div class="command"><pre>-UserOU 'OU=Staff,DC=school,DC=local'</pre><button type="button" data-copy>Copy</button></div></details>
         <div class="next"><button class="button" type="button" data-next>Continue</button><button class="button line" type="button" data-back>Back</button></div>

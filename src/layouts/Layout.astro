@@ -23,6 +23,7 @@ const environment = env('ENVIRONMENT_NAME');
     <meta name="viewport" content="width=device-width" />
     <title>{title} · Asset Desk</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <slot name="head" />
     <script is:inline src="/app.js" defer></script>
   </head>
   <body>
@@ -33,7 +34,7 @@ const environment = env('ENVIRONMENT_NAME');
           <nav aria-label="Main">
             {links!.map(([name, href]) => <a href={href} aria-current={name === section ? 'page' : undefined}>{name}</a>)}
           </nav>
-          <form class="scan" action="/scan"><input name="code" aria-label="Scan or type a tag or serial number" placeholder="Scan a tag or serial" autocomplete="off" required /></form>
+          <form class="scan" action="/scan"><input name="code" aria-label="Scan a label, or type a tag, ID or serial number" placeholder="Scan, or type a tag or ID" autocomplete="off" required /></form>
           <form class="who" method="post" action="/logout"><span>{user.name}</span><button>Sign out</button></form>
         )}
       </div>

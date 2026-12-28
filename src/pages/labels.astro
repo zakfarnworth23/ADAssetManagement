@@ -2,7 +2,7 @@
 import Layout from '../layouts/Layout.astro';
 import Label from '../components/Label.astro';
 import { assetsByTag } from '../lib/assets.ts';
-import { formats, type Format } from '../lib/labels.ts';
+import { formats, labelSize, type Format } from '../lib/labels.ts';
 
 const params = Astro.url.searchParams;
 const assets = await assetsByTag(params.getAll('tag').slice(0, 200));
@@ -11,24 +11,34 @@ if (!assets.length) return Astro.redirect('/assets');
 const asked = params.get('format') ?? '';
 const format = (Object.hasOwn(formats, asked) ? asked : 'l7160') as Format;
 const { perSheet } = formats[format];
+const size = labelSize(params);
+const tags = assets.map((a) => ['tag', a.tag]);
 const code = params.get('code') === 'code128' ? 'code128' : 'qr';
 const start = Math.min(perSheet, Math.max(1, Math.floor(Number(params.get('start'))) || 1));
 const slots = [...Array<undefined>(start - 1).fill(undefined), ...assets];
 const sheets = Array.from({ length: Math.ceil(slots.length / perSheet) }, (_, i) => slots.slice(i * perSheet, (i + 1) * perSheet));
 ---
 <Layout title="Print labels" section="Assets">
+  {format === 'custom' && <link slot="head" rel="stylesheet" href={`/label-size.css?width=${size.width}&height=${size.height}`} />}
   <div class="columns">
     <form class="stack screen">
       <h1>Print {assets.length} {assets.length === 1 ? 'label' : 'labels'}</h1>
       {assets.map((a) => <input type="hidden" name="tag" value={a.tag} />)}
       <label class="field">Label size<select name="format" data-submit-on-change>{Object.entries(formats).map(([key, f]) => <option value={key} selected={key === format}>{f.name}</option>)}</select></label>
+      {format === 'custom' && (
+        <div class="row filters">
+          <label class="field">Width (mm)<input type="number" name="width" min="6" max="210" step="0.1" value={size.width} data-submit-on-change /></label>
+          <label class="field">Height (mm)<input type="number" name="height" min="6" max="297" step="0.1" value={size.height} data-submit-on-change /></label>
+        </div>
+      )}
       <fieldset class="row">
         <label class="check"><input type="radio" name="code" value="qr" checked={code === 'qr'} data-submit-on-change />QR code</label>
         <label class="check"><input type="radio" name="code" value="code128" checked={code === 'code128'} data-submit-on-change />Barcode</label>
       </fieldset>
       {perSheet > 1 && <label class="field">Start at label<input type="number" name="start" min="1" max={perSheet} value={start} data-submit-on-change /><small>Skip the labels already used on a part-used sheet.</small></label>}
       <button class="button" type="button" data-print>Print</button>
-      <p class="muted">In the print window, set scale to 100% and margins to None. Try plain paper first.</p>
+      <a class="button line" href={`/labels.csv?${new URLSearchParams(tags)}`}>Download for Brady Workstation</a>
+      <p class="muted">In the print window, choose your label printer, then set scale to 100% and margins to None. Try plain paper first.</p>
     </form>
     <div class="preview">
       {sheets.map((sheet) => <div class:list={['sheet', format]}>{sheet.map((asset) => asset ? <Label asset={asset} code={code} /> : <div />)}</div>)}

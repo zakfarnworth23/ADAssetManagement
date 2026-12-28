@@ -57,7 +57,7 @@ function Select-Certificate([string]$HostName) {
     }
     $choice = Read-Choice "This server has no certificate for $HostName." @(
         'Ask our own certificate authority (AD CS) for one',
-        'Make a temporary one. Browsers and the agent will not trust it, so use it only to try things out',
+        'Make one now. It works straight away, but each computer that opens the site has to be told to trust it',
         'Stop, so I can add one to the computer''s Personal store')
     if ($choice -eq 1) {
         try { $request = Get-Certificate -Template WebServer -DnsName $HostName -CertStoreLocation Cert:\LocalMachine\My }
@@ -65,7 +65,14 @@ function Select-Certificate([string]$HostName) {
         if (-not $request.Certificate) { throw "The certificate request is $($request.Status). When it is approved and installed, run setup again." }
         return $request.Certificate.Thumbprint
     }
-    if ($choice -eq 2) { return (New-SelfSignedCertificate -DnsName $HostName -CertStoreLocation Cert:\LocalMachine\My).Thumbprint }
+    if ($choice -eq 2) {
+        $made = New-SelfSignedCertificate -DnsName $HostName -CertStoreLocation Cert:\LocalMachine\My -NotAfter (Get-Date).AddYears(2)
+        $store = New-Object Security.Cryptography.X509Certificates.X509Store 'Root', 'LocalMachine'
+        $store.Open('ReadWrite')
+        $store.Add((New-Object Security.Cryptography.X509Certificates.X509Certificate2 (, $made.RawData)))
+        $store.Close()
+        return $made.Thumbprint
+    }
     throw 'Stopped. Run setup again when the certificate is in place.'
 }
 
@@ -194,4 +201,5 @@ if (-not (Resolve-DnsName $address -ErrorAction SilentlyContinue)) {
     $ip = (Get-NetIPConfiguration | Where-Object IPv4DefaultGateway | Select-Object -First 1).IPv4Address.IPAddress
     Write-Host "Next: create a DNS record so people can find it: $address -> $ip"
 }
+Write-Host "Certificate fingerprint, which the agent asks you to check: $thumbprint"
 Write-Host "Then sign in, and open https://$address/agent to connect your domain controller."

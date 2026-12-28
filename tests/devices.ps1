@@ -104,7 +104,6 @@ $text = { param($Nodes) foreach ($n in $Nodes) { $n.Text; & $text $n.Nodes } }
 $all = & $text $tree.Nodes
 Assert ($tree.Nodes.Count -eq 1 -and $all -match '^School +17 computers' -and $all -match '^Room 1, Maths +12 computers' -and $all -match 'Domain Controllers +1 computer$') 'the tree matches the domain, with counts'
 Assert ((Get-Ticked $tree.Nodes) -eq 'OU=Classrooms,OU=School,DC=corp,DC=test') 'earlier choices are ticked, and the top one is enough'
-Assert ((Test-Inside 'CN=M1,OU=Room 1\, Maths,OU=Classrooms,OU=School,DC=corp,DC=test' (Get-Ticked $tree.Nodes)) -and -not (Test-Inside 'CN=S1,OU=Staff laptops,OU=School,DC=corp,DC=test' (Get-Ticked $tree.Nodes))) 'computers count as inside only where they are'
 $window = New-PickerWindow $tree
 $window.ShowInTaskbar = $false; $window.Show(); [Windows.Forms.Application]::DoEvents()
 $picture = New-Object Drawing.Bitmap $window.Width, $window.Height

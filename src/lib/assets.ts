@@ -1,4 +1,4 @@
-import { all, audit, ConflictError, one, write, type Actor, type Statement, type Value } from './db.ts';
+import { all, audit, ConflictError, one, toId, write, type Actor, type Statement, type Value } from './db.ts';
 import { assetPrefix } from './env.ts';
 
 export const categories = [
@@ -75,8 +75,9 @@ function where(filters: Filters) {
   const args: Value[] = [];
   if (filters.q) {
     const columns = ['a.tag', 'a.name', 'a.serial', 'a.hostname', 'a.manufacturer', 'a.model', 'a.location', 'p.name', 'p.username'];
-    parts.push(`(${columns.map((c) => `lower(${c}) LIKE lower(?) ESCAPE '\\'`).join(' OR ')})`);
-    args.push(...columns.map(() => like(filters.q!)));
+    const id = toId(filters.q.match(/^(?:id\s*)?(\d{1,10})$/i)?.[1]) ?? 0;
+    parts.push(`(a.id = ? OR ${columns.map((c) => `lower(${c}) LIKE lower(?) ESCAPE '\\'`).join(' OR ')})`);
+    args.push(id, ...columns.map(() => like(filters.q!)));
   }
   if (filters.status) (parts.push('a.status = ?'), args.push(filters.status));
   if (filters.category) (parts.push('a.category = ?'), args.push(filters.category));
@@ -124,6 +125,10 @@ export async function findScanned(scanned: string) {
   }
   const byTag = await getAsset(tag);
   if (byTag) return byTag;
+  // The short number printed on the label, typed as 147 or ID 147.
+  const id = toId(text.match(/^(?:id\s*)?(\d{1,10})$/i)?.[1]);
+  const byId = id && (await one<Asset>(`${select} WHERE a.id = ?`, [id]));
+  if (byId) return byId;
   const bySerial = await all<Asset>(`${select} WHERE lower(a.serial) = lower(?) LIMIT 2`, [text]);
   return bySerial.length === 1 ? bySerial[0] : undefined;
 }

@@ -13,6 +13,7 @@ function Assert($Condition, $Name) { if (-not $Condition) { throw "FAILED: $Name
 $Version = 'test'
 function Import-Module {}
 function Get-ADDomain { [pscustomobject]@{ DNSRoot = 'school.example' } }
+function Get-ADOrganizationalUnit { [pscustomobject]@{ DistinguishedName = 'OU=Room 1\, Maths,DC=school,DC=example' } }
 $one = [guid]::NewGuid(); $two = [guid]::NewGuid()
 function Get-ADUser {
     param($Filter, $Properties, $SearchBase)
@@ -21,11 +22,12 @@ function Get-ADUser {
 }
 function Get-ADComputer {
     param($Filter, $Properties, $SearchBase)
-    [pscustomobject]@{ ObjectGUID = $two; Name = 'PC-01'; DNSHostName = 'PC-01.school.example'; OperatingSystem = 'Windows 11'; LastLogonDate = [datetime]'2026-12-01'; Enabled = $true }
+    [pscustomobject]@{ ObjectGUID = $two; Name = 'PC-01'; DistinguishedName = 'CN=PC-01,OU=Room 1\, Maths,DC=school,DC=example'; DNSHostName = 'PC-01.school.example'; OperatingSystem = 'Windows 11'; LastLogonDate = [datetime]'2026-12-01'; Enabled = $true }
 }
 $config = '{"ServerUrl":"https://x","Token":"t","UserOU":[],"ComputerOU":[],"EveryMinutes":60}' | ConvertFrom-Json
 $report = Get-Report $config
 Assert ($report.users.Count -eq 2 -and $report.computers.Count -eq 1) 'reads the whole domain by default'
+Assert ($report.computers[0].ou -eq 'OU=Room 1\, Maths,DC=school,DC=example' -and $report.ous -contains $report.computers[0].ou) 'knows which OU each computer is in'
 $config.UserOU = @('OU=Staff', 'OU=Staff')
 $json = Get-Report $config | ConvertTo-Json -Depth 4 -Compress
 Assert (($json | ConvertFrom-Json).users.Count -eq 1) 'reads only the chosen OUs, without repeats, and one user is still a list'

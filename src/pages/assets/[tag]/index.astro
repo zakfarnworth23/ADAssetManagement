@@ -46,7 +46,7 @@ const others = Object.entries(statuses).filter(([key]) => key !== asset.status &
 <Layout title={`${asset.tag} ${asset.name}`} section="Assets">
   <div class="columns">
     <div class="stack">
-      <div class="row"><span class="plate">{asset.tag}</span><Status asset={asset} /></div>
+      <div class="row"><span class="plate">{asset.tag}</span><b>ID {asset.id}</b><Status asset={asset} /></div>
       <h1>{asset.name}</h1>
       {error && <p class="error" role="alert">{error}</p>}
       {computer && hardware && <Device asset={asset} computer={computer} details={hardware} tech={tech} />}

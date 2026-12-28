@@ -20,6 +20,8 @@ const access: Record<string, [view: Role | 'anyone' | 'nobody', submit: Role | '
   '/assets/[tag]': ['Viewer', 'Technician'],
   '/assets/[tag]/edit': ['Technician', 'Technician'],
   '/labels': ['Technician', 'nobody'],
+  '/labels.csv': ['Technician', 'nobody'],
+  '/label-size.css': ['Technician', 'nobody'],
   '/export.csv': ['Technician', 'nobody'],
   '/api/people': ['Technician', 'nobody'],
   '/refresh': ['nobody', 'Technician'],

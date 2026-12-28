@@ -18,11 +18,15 @@
 .label svg { display: block; flex: none; width: 24mm; height: 24mm; }
 .label b { display: block; font: 700 12pt/1.25 var(--mono); white-space: nowrap; }
 .label .item { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.label .id { font-weight: 700; white-space: nowrap; }
+.label.code128 b { display: inline; }
+.label.code128 .item { -webkit-line-clamp: 1; }
 .label.code128 { flex-direction: column; justify-content: center; gap: 1mm; text-align: center; }
 .label.code128 svg { width: 90%; height: 11mm; }
 .l7651 .label { padding: 1.5mm; gap: 1.2mm; font-size: 5.5pt; }
 .l7651 .label svg { width: 16mm; height: 16mm; }
 .l7651 .label b { font-size: 7.5pt; }
+.l7651 .label .item { -webkit-line-clamp: 1; }
 .l7651 .label.code128 svg { width: 94%; height: 7mm; }
 .asset-label .label { background: #fff; border-radius: 6px; }
 

@@ -79,3 +79,12 @@ remote?.addEventListener('click', async () => {
     remote.disabled = false;
   }
 });
+
+// The domain tree: ticking an OU ticks everything inside it, and unticking one unticks the OUs around it.
+document.querySelector('[data-tree]')?.addEventListener('change', ({ target }) => {
+  for (const box of target.closest('li').querySelectorAll('ul input')) box.checked = target.checked;
+  if (target.checked) return;
+  for (let item = target.closest('li').parentElement.closest('li'); item; item = item.parentElement.closest('li')) {
+    item.querySelector('input').checked = false;
+  }
+});

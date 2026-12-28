@@ -1,0 +1,17 @@
+---
+import type { Place } from '../lib/agent.ts';
+interface Props { places: Place[] }
+const { places } = Astro.props;
+---
+<ul>
+  {places.map((place) => (
+    <li>
+      <label>
+        <input type="checkbox" name="ou" value={place.dn} checked={place.chosen} />
+        <span>{place.name}</span>
+        <small>{place.count} {place.count === 1 ? 'computer' : 'computers'}{place.chosen && !place.policy && place.count > 0 && ' · no hardware details here'}</small>
+      </label>
+      {place.children.length > 0 && <Astro.self places={place.children} />}
+    </li>
+  ))}
+</ul>

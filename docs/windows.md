@@ -4,22 +4,47 @@ Try both on a test machine first.
 
 ## The domain controller agent
 
-It needs the ActiveDirectory PowerShell module, which most domain controllers
-already have, and outgoing HTTPS to this app.
+It needs Windows PowerShell and the ActiveDirectory module, which most domain
+controllers already have, and outgoing HTTPS to this app.
 
 1. In the app, open **Agent** and choose **New token**.
 2. Copy `AssetDeskAgent.ps1` to the server, read it, and run as administrator:
 
-       .\AssetDeskAgent.ps1 -Install -ServerUrl https://assetmanagement.prod.farnworth.org.uk
+       .\AssetDeskAgent.ps1 -Install -ServerUrl https://assets.school.local
 
-   To send only some people, add `-UserOU 'OU=Staff,DC=school,DC=local'`. Send no
-   more than you need: pupils' names are personal data.
+3. If it does not know the site's certificate, it shows the fingerprint and asks.
+4. A window shows your domain as a tree. Tick the OUs whose computers belong in the
+   register. You can change this later on the **Agent** page.
+5. It offers to make a Group Policy for hardware details. See below.
 
-It runs every hour as NETWORK SERVICE, not as an administrator. Its log is
-`C:\ProgramData\AssetDesk\agent.log`. A server can report to one environment, so
-use `npm run demo-data` for stage instead of real people.
+It checks for work every two minutes and reads Active Directory every hour, as NETWORK
+SERVICE, not as an administrator. Its log is `C:\ProgramData\AssetDesk\agent.log`.
+
+To send only some people, add `-UserOU 'OU=Staff,DC=school,DC=local'`. Send no more than
+you need: pupils' names are personal data.
 
 If your organisation signs its scripts, sign this one too.
+
+## Hardware details
+
+No server logs in to your computers, and nothing is installed on them. The Group Policy
+**Asset Desk inventory** has each computer run a short script that reads its own maker,
+model, serial number, processor, memory, drives, battery, monitors, network and security
+settings, and hands them in once a day. It does not read who is signed in, files or
+installed programs.
+
+- The script is in the policy's folder in SYSVOL, where only domain administrators can
+  change it. Its source is `agent/Get-DeviceDetails.ps1`.
+- Computers hand details in to the encrypted share `AssetDesk$` on the domain controller.
+  Each can add a file but not see, change or delete another's. Windows records which
+  computer wrote each file, and the agent ignores a file about any other computer.
+- **Refresh** in the app leaves a note there. Computers look every five minutes.
+
+To change which OUs hand in details, on the domain controller:
+`.\AssetDeskAgent.ps1 -ChooseOUs`
+
+To stop, delete the policy in Group Policy Management. A computer whose details do not
+arrive: run `gpupdate /force` on it, then look for the task *Asset Desk inventory*.
 
 ## Remote control
 

@@ -37,6 +37,15 @@ to `login.microsoftonline.com`.
 If a page says "not set up yet", it lists what is missing. Logs are in
 `C:\inetpub\AssetDesk\logs`.
 
+## Labels
+
+The labels page prints Avery sheets, common label printers, and any size you type in, for
+Brady and others. For direct printing, install the maker's Windows driver, choose that
+printer in the print window, and set scale to 100% and margins to None. For Brady
+Workstation, use **Download for Brady Workstation** and import the file as a list: the QR
+column is the address for the code. The short **ID** on each label can be typed into the
+search box.
+
 ## Look after it
 
 - **Back up:** stop the application pool, copy the whole `data` folder, start it again.

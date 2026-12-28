@@ -290,7 +290,7 @@ test('the agent token is needed, is replaced at once, and stays with one domain'
   assert.equal((await send('wrong')).status, 401);
   assert.equal((await agent.send('POST', '/api/report', { body: report() })).status, 401);
   const admin = await as('Admin');
-  const newToken = async () => (await admin.post('/agent')).body.match(/not shown again:<\/b><code[^>]*>([\w-]{43})</)![1];
+  const newToken = async () => (await admin.post('/agent', 'action=token')).body.match(/not shown again:<\/b><code[^>]*>([\w-]{43})</)![1];
   const first = await newToken();
   assert.equal((await send(first)).status, 200);
   assert.equal((await send(first, report({ domain: 'evil.example' }))).status, 422);
@@ -405,4 +405,79 @@ test('Postgres tables are closed to the web API that Supabase publishes', { skip
   assert.equal((await client.query('SELECT * FROM asset_desk.people')).rows.length, 0, 'closed even if someone grants access by mistake');
   await client.query('RESET ROLE; REVOKE ALL ON asset_desk.people FROM anon; REVOKE ALL ON SCHEMA asset_desk FROM anon');
   client.release();
+});
+
+test('chosen OUs, hardware details and refreshing', async () => {
+  const admin = await as('Admin');
+  const technician = await as('Technician');
+  const token = (await admin.post('/agent', 'action=token')).body.match(/not shown again:<\/b><code[^>]*>([\w-]{43})</)![1];
+  const send = async (body: object, key = token) => {
+    const answer = await new Browser().send('POST', '/api/report', { body: gzipSync(JSON.stringify(body)), headers: { Authorization: `Bearer ${key}` } });
+    return { status: answer.status, ...JSON.parse(answer.body) };
+  };
+  const base = 'DC=school,DC=example';
+  const ous = [base, `OU=Rooms,${base}`, `OU=Room 1\\, Maths,OU=Rooms,${base}`, `OU=Other,${base}`];
+  const pc = (name: string, ou: string, os = 'Windows 11') => ({ guid: guid(), name, dns: `${name}.school.example`, os, ou, enabled: true });
+  const computers = [pc('AUTO-1', ous[2]), pc('AUTO-2', ous[1], 'Windows Server 2025'), pc('OTHER-1', ous[3])];
+  const everything = { host: 'DC01', domain: 'school.example', version: '1.1', minutes: 60, ous, register: [ous[2]], policy: [ous[1]], users: [{ guid: guid(), username: 'b.oneil', enabled: true }], computers };
+  const registered = async () => (await db.execute("SELECT hostname, category FROM assets WHERE hostname LIKE 'AUTO-%' OR hostname LIKE 'OTHER-%' ORDER BY hostname")).map((r) => `${r.hostname} ${r.category}`);
+
+  assert.equal((await send(everything)).status, 200);
+  const first = (await db.execute("SELECT value FROM settings WHERE key = 'register_ous'"))[0].value;
+  await db.execute(`UPDATE settings SET value = '${JSON.stringify([ous[2]])}' WHERE key = 'register_ous'`);
+  assert.equal(first, '[]', 'a choice already made is not replaced by the agent');
+  await send(everything);
+  assert.deepEqual(await registered(), ['AUTO-1 Computer']);
+
+  const page = (await admin.get('/agent')).body;
+  assert.match(page, /Room 1, Maths/);
+  assert.equal((await technician.post('/agent', 'action=ous')).status, 403);
+  assert.equal((await admin.post('/agent', '')).status, 400, 'a form with no action does not make a token');
+  const choice = new URLSearchParams([['action', 'ous'], ['ou', ous[1]], ['ou', ous[2]], ['ou', 'OU=Made up,DC=evil']]);
+  assert.match((await admin.post('/agent', choice.toString())).location, /added=1/);
+  assert.equal((await db.execute("SELECT value FROM settings WHERE key = 'register_ous'"))[0].value, JSON.stringify([ous[1]]));
+  assert.deepEqual(await registered(), ['AUTO-1 Computer', 'AUTO-2 Server']);
+  await send(everything);
+  assert.equal((await registered()).length, 2, 'nothing is added twice');
+
+  const tag = String((await db.execute("SELECT tag FROM assets WHERE hostname = 'AUTO-1'"))[0].tag);
+  assert.equal((await (await as('Viewer')).post('/refresh', `tag=${tag}`)).status, 403);
+  assert.equal((await technician.post('/refresh', `tag=${tag}`)).status, 303);
+  assert.deepEqual((await send({ items: [] })).refresh, ['AUTO-1']);
+  assert.equal((await send({ items: [] }, 'wrong')).status, 401);
+  const evil = '<script>alert(1)</script>';
+  const data = { manufacturer: 'Dell Inc.', model: `Latitude ${evil}`, serial: 'To be filled by O.E.M.', form: 'Laptop', battery: { health: 88 }, os: { name: 'x'.repeat(5000), started: evil }, volumes: Array(999).fill({ letter: 'C:', bytes: 100, free: 40 }), password: 'secret', __proto__: { bad: 1 } };
+  const after = await send({ items: [{ computer: 'auto-1', data }, { computer: 'NOT-REAL', data }, null, 5] });
+  assert.deepEqual([after.status, after.refresh], [200, []]);
+  const saved = JSON.parse(String((await db.execute("SELECT i.data FROM inventory i JOIN computers c ON c.id = i.computer_id WHERE c.name = 'AUTO-1'"))[0].data));
+  assert.ok(!('password' in saved) && saved.os.name.length === 200 && saved.volumes.length === 32, 'only known fields, at a sensible size');
+  const asset = (await db.execute("SELECT category, manufacturer, serial FROM assets WHERE hostname = 'AUTO-1'"))[0];
+  assert.deepEqual([asset.category, asset.manufacturer, asset.serial], ['Laptop', 'Dell Inc.', null]);
+  const device = (await technician.get(`/assets/${tag}`)).body;
+  assert.ok(device.includes('aria-label="Dell"') && !device.includes('<script>alert') && !device.includes('NaN'));
+
+  // What a person typed is never replaced.
+  await technician.post(`/assets/${tag}/edit`, new URLSearchParams({ name: 'Mine', category: 'Laptop', hostname: 'AUTO-1', model: 'My words' }).toString());
+  await send({ items: [{ computer: 'AUTO-1', data: { ...data, model: 'Other' } }] });
+  assert.equal((await db.execute("SELECT model FROM assets WHERE hostname = 'AUTO-1'"))[0].model, 'My words');
+
+  assert.equal((await technician.post('/refresh')).location, '/?refreshing=1');
+  const all = await send({ items: [] });
+  assert.equal(all.refresh.length, 3);
+  assert.ok(all.report);
+});
+
+test('labels carry a short ID that finds the asset, at any label size', async () => {
+  const technician = await as('Technician');
+  const { id, tag } = (await db.execute("SELECT id, tag FROM assets WHERE hostname = 'AUTO-1'"))[0];
+  for (const code of ['qr', 'code128']) {
+    const { body } = await technician.get(`/labels?tag=${tag}&format=custom&width=50.8&height=25.4&code=${code}`);
+    assert.ok(body.includes(`ID ${id}<`) && body.includes('My School'), code);
+  }
+  for (const typed of [`${id}`, `ID ${id}`, `id${id}`]) assert.equal((await technician.get(`/scan?code=${encodeURIComponent(typed)}`)).location, `/assets/${tag}`);
+  assert.match((await technician.get(`/assets?q=${id}`)).body, new RegExp(String(tag)));
+  const { body, headers } = await technician.get(`/label-size.css?width=${encodeURIComponent('9;}*{color:red')}&height=1e9`);
+  assert.match(String(headers['content-type']), /text\/css/);
+  assert.ok(body.includes('size: 50.8mm 25.4mm') && !body.includes('red'));
+  assert.match((await technician.get(`/labels.csv?tag=${tag}`)).body, new RegExp(`"${tag}","${id}"`));
 });
