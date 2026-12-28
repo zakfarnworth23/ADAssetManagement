@@ -102,7 +102,7 @@ Invoke-Inbox
 Assert ($sent[0].items.Count -eq 1 -and -not (Get-ChildItem "$DevicesFolder\inbox" -Filter *.json) -and (Get-ChildItem "$DevicesFolder\requests").Name -eq 'PCTWO') 'the collector passes details on, and passes requests back'
 
 # --- The size limit ---
-Set-SizeLimit
+try { Set-SizeLimit } catch { & fltmc.exe; Get-Service srmsvc | Format-List; Get-WinEvent -FilterHashtable @{ LogName = 'Application', 'System'; Level = 1, 2, 3; StartTime = (Get-Date).AddMinutes(-10) } -ErrorAction SilentlyContinue | Where-Object ProviderName -match 'SRM|Quota|Filter' | Select-Object -First 6 | Format-List TimeCreated, ProviderName, Message; throw }
 $quota = Get-FsrmQuota -Path $DevicesFolder
 Assert ($quota.Size -eq 500MB -and -not $quota.SoftLimit) 'the drop-off folder has a hard limit of 500 MB'
 Set-FsrmQuota -Path $DevicesFolder -Size 5MB

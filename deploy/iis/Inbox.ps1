@@ -147,12 +147,14 @@ function Set-SizeLimit {
     for ($try = 1; ; $try++) {
         try {
             if ((Get-Service srmsvc).Status -ne 'Running') { Start-Service srmsvc }
+            # Sometimes the service starts before the part of Windows it relies on, and only notices after a restart.
+            elseif ($try -in 3, 8, 15) { & fltmc.exe load Quota 2>&1 | Out-Null; Restart-Service srmsvc -Force; Start-Sleep -Seconds 5 }
             if (Get-FsrmQuota -Path $DevicesFolder -ErrorAction SilentlyContinue) { Set-FsrmQuota -Path $DevicesFolder -Size 500MB -SoftLimit:$false }
             else { New-FsrmQuota -Path $DevicesFolder -Size 500MB | Out-Null }
             break
         }
         catch {
-            if ($try -ge 10) { throw "The size limit could not be set, so the drop-off folder was not opened: $($_.Exception.Message) Restart this server, then run setup again." }
+            if ($try -ge 25) { throw "Windows would not set the size limit yet, so the drop-off folder was not opened: $($_.Exception.Message)" }
             Start-Sleep -Seconds 3
         }
     }

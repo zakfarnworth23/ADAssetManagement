@@ -151,7 +151,7 @@ function Get-Session {
 if (-not (Get-Quietly { Test-Path "$Share\inbox" })) { exit 0 }
 $last = Get-Quietly { Get-Content $memory -Raw | ConvertFrom-Json }
 $asked = Get-Quietly { (Get-Item "$Share\requests\$env:COMPUTERNAME").LastWriteTimeUtc.Ticks.ToString() }
-$age = if ($last.sent) { [datetime]::UtcNow - [datetime]::new([long]$last.sent) } else { [timespan]::MaxValue }
+$age = if ("$($last.sent)" -match '^\d+$') { [datetime]::UtcNow - [datetime]::new([long]$last.sent) } else { [timespan]::MaxValue }
 $full = $age.TotalHours -ge 24 -or $age.TotalHours -lt 0 -or ($asked -and $asked -ne $last.asked)
 
 # Who is signed in goes as soon as it changes, and every half hour to show that this computer is on.
@@ -159,7 +159,7 @@ $session = $null; $names = $null; $tell = $false
 if ($Users) {
     $session = Get-Session
     $names = ($session.users | ForEach-Object { $_.name }) -join ';'
-    $quiet = if ($last.told) { [datetime]::UtcNow - [datetime]::new([long]$last.told) } else { [timespan]::MaxValue }
+    $quiet = if ("$($last.told)" -match '^\d+$') { [datetime]::UtcNow - [datetime]::new([long]$last.told) } else { [timespan]::MaxValue }
     $tell = $names -ne "$($last.names)" -or $quiet.TotalMinutes -ge 30 -or $quiet.TotalMinutes -lt 0
 }
 if (-not $full -and -not $tell) { exit 0 }
@@ -172,10 +172,11 @@ $name = "$env:COMPUTERNAME.$([guid]::NewGuid().ToString('N'))"
 [IO.File]::Move("$Share\inbox\$name.tmp", "$Share\inbox\$name.json")
 New-Item -ItemType Directory -Path $folder -Force | Out-Null
 $now = [datetime]::UtcNow.Ticks.ToString()
-@{
-    sent = $(if ($full) { $now } else { $last.sent }); asked = $(if ($full) { $asked } else { $last.asked })
-    names = $names; told = $(if ($Users) { $now })
-} | ConvertTo-Json | Set-Content $memory -Encoding UTF8
+# Plain text throughout: Windows PowerShell saves an empty value as {}, which can't be read back.
+$note = @{ sent = "$($last.sent)"; asked = "$($last.asked)"; names = "$names"; told = '' }
+if ($full) { $note.sent = $now; $note.asked = "$asked" }
+if ($Users) { $note.told = $now }
+$note | ConvertTo-Json | Set-Content $memory -Encoding UTF8
 '@
 
 function Assert-Administrator {

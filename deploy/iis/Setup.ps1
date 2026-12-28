@@ -209,7 +209,11 @@ if ($computer.PartOfDomain) {
 & (Join-Path $PSScriptRoot 'Install-Site.ps1') -HostName $address -CertificateThumbprint $thumbprint -Settings $settings
 if (-not (Test-Site $address)) { throw "The site was installed but is not answering properly. Look in $siteFolder\logs." }
 
-if ($inboxToken) { & (Join-Path $PSScriptRoot 'Inbox.ps1') -Install -ServerUrl "https://$address" -Token $inboxToken }
+$inboxProblem = ''
+if ($inboxToken) {
+    try { & (Join-Path $PSScriptRoot 'Inbox.ps1') -Install -ServerUrl "https://$address" -Token $inboxToken }
+    catch { $inboxProblem = "$($_.Exception.Message)" }
+}
 
 Write-Host "`nAsset Desk is running at https://$address" -ForegroundColor Green
 if (-not (Resolve-DnsName $address -ErrorAction SilentlyContinue)) {
@@ -218,3 +222,8 @@ if (-not (Resolve-DnsName $address -ErrorAction SilentlyContinue)) {
 }
 Write-Host "Certificate fingerprint, which the agent asks you to check: $thumbprint"
 Write-Host "Then sign in, and open https://$address/agent to connect your domain controller."
+if ($inboxProblem) {
+    Write-Host "`nOne thing is not ready: computers can't hand in their hardware details yet. Everything else works." -ForegroundColor Yellow
+    Write-Host $inboxProblem -ForegroundColor Yellow
+    Write-Host 'Restart this server when it suits you, then run the same install command again.' -ForegroundColor Yellow
+}
