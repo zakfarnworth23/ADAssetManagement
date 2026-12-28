@@ -27,6 +27,8 @@ async function startApp(port: number, extra: Record<string, string>) {
     env: { PATH: process.env.PATH, HOST: '127.0.0.1', PORT: String(port), NODE_EXTRA_CA_CERTS: cert, BEHIND_PROXY: 'yes', PUBLIC_URL: APP, DATABASE_URL: databaseUrl, ...settings, ...extra },
   });
   children.push(child);
+  // The second server is meant to be refused, so its errors are expected.
+  if (port === 4881) child.stderr!.on('data', (text) => /localhost:1\b|ECONNREFUSED/.test(String(text)) || process.stderr.write(text));
   for (let i = 0; i < 100; i++) {
     try {
       return void (await fetch(`http://127.0.0.1:${port}/favicon.svg`));
