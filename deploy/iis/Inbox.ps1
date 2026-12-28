@@ -143,8 +143,21 @@ function Set-SizeLimit {
         Install-WindowsFeature FS-Resource-Manager -IncludeManagementTools | Out-Null
     }
     Import-Module FileServerResourceManager
-    $quota = Get-FsrmQuota -Path $DevicesFolder -ErrorAction SilentlyContinue
-    if ($quota) { Set-FsrmQuota -Path $DevicesFolder -Size 500MB -SoftLimit:$false } else { New-FsrmQuota -Path $DevicesFolder -Size 500MB | Out-Null }
+    # Just after it is added, the service can take a moment before it answers.
+    for ($try = 1; ; $try++) {
+        try {
+            if ((Get-Service srmsvc).Status -ne 'Running') { Start-Service srmsvc }
+            if (Get-FsrmQuota -Path $DevicesFolder -ErrorAction SilentlyContinue) { Set-FsrmQuota -Path $DevicesFolder -Size 500MB -SoftLimit:$false }
+            else { New-FsrmQuota -Path $DevicesFolder -Size 500MB | Out-Null }
+            break
+        }
+        catch {
+            if ($try -ge 10) { throw "The size limit could not be set, so the drop-off folder was not opened: $($_.Exception.Message) Restart this server, then run setup again." }
+            Start-Sleep -Seconds 3
+        }
+    }
+    $quota = Get-FsrmQuota -Path $DevicesFolder
+    if ($quota.Size -ne 500MB -or $quota.SoftLimit) { throw 'The size limit is not in place, so the drop-off folder was not opened.' }
 }
 
 function Install-Inbox {
