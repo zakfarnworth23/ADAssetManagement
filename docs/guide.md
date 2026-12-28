@@ -15,10 +15,12 @@ a password or secret.
 
 ## Releasing
 
-    git switch prod && git merge --ff-only stage && git push
-    git tag v1.0.0 && git push origin v1.0.0
+1. Merge `stage` into `prod` and wait for the checks to pass.
+2. In GitHub, open **Releases > Draft a new release**. Type a new tag such as `v1.0.1`,
+   choose the target `prod`, and publish.
 
-GitHub tests it, builds it on Windows and publishes it. The install command uses it at once.
+GitHub tests it, builds it on Windows and attaches the download, which takes a few
+minutes. The install command then uses it.
 
 Whoever controls this site and repository controls what other organisations run
 beside their domain controllers. Protect both with MFA, and review every change.
