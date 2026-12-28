@@ -25,7 +25,8 @@ tool group addmembers 'Desk Viewers' viewer,mallory,gone,tech "${db[@]}"
 tool group addmembers 'Desk Inner' tech "${db[@]}"
 tool group addmembers 'Desk Technicians' 'Desk Inner' "${db[@]}"
 tool user disable gone "${db[@]}"
-samba -D -s "$conf"
+samba -D -s "$conf" --debuglevel=1 --option="log file=$folder/samba.log"
 for _ in $(seq 40); do (exec 3<>/dev/tcp/localhost/636) 2>/dev/null && exit 0; sleep 0.5; done
 echo 'Samba did not start.' >&2
+tail -n 40 "$folder/samba.log" >&2 || true
 exit 1
