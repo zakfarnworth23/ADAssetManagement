@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { AstroCookies } from 'astro';
 import * as oidc from 'openid-client';
-import { audit, one, write, type Actor } from './db.ts';
+import { all, audit, one, write, type Actor } from './db.ts';
 import { accountName, directorySignIn } from './directory.ts';
 import { env, publicUrl } from './env.ts';
 
@@ -77,6 +77,26 @@ export async function endSession(cookies: AstroCookies, user: User) {
 
 export const endAllSessions = (user: User) =>
   write([{ sql: 'DELETE FROM sessions' }, audit(user, 'Signed everyone out')]);
+
+/**
+ * End or reduce sessions when someone loses their place in a group. This can only take access away:
+ * a higher role needs a new sign-in, so nobody can use it to give themselves one.
+ */
+export async function limitSessions(members: Record<string, unknown>) {
+  const has = (role: Role, username: string) =>
+    Array.isArray(members[role]) && members[role].some((m) => String(m).toLowerCase() === username.toLowerCase());
+  const sessions = await all<{ username: string; name: string; role: Role }>('SELECT DISTINCT username, name, role FROM sessions');
+  for (const { username, name, role } of sessions) {
+    const now = roles.findLast((r) => has(r, username));
+    if (now && roles.indexOf(now) >= roles.indexOf(role)) continue;
+    await write([
+      now
+        ? { sql: 'UPDATE sessions SET role = ? WHERE username = ? AND role = ?', args: [now, username, role] }
+        : { sql: 'DELETE FROM sessions WHERE username = ? AND role = ?', args: [username, role] },
+      audit({ name, ip: null }, now ? `Role reduced from ${role} to ${now}` : 'Signed out: no longer in a group that has access'),
+    ]);
+  }
+}
 
 // --- Entra ID ---------------------------------------------------------------
 

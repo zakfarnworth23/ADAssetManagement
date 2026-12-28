@@ -37,7 +37,7 @@ Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`r`n127.0.0.1 $site"
 # Stands in for the person at the keyboard. The secret has characters that are easy to get wrong.
 $answer = 'S3cret~$1.#_-x'
 $global:answers = [ordered]@{
-    '^Web address' = $site; '^Your organisation' = 'Test School'; '^Number' = '2'
+    '^Type AGREE' = 'AGREE'; '^Web address' = $site; '^Your organisation' = 'Test School'; '^Number' = '2'
     '^ENTRA_TENANT_ID' = [guid]::NewGuid().ToString(); '^ENTRA_CLIENT_ID' = [guid]::NewGuid().ToString(); '^ENTRA_CLIENT_SECRET' = $answer
 }
 function Read-Host {
@@ -52,6 +52,10 @@ $global:digest = "sha256:$('0' * 64)"
 $refused = try { $command | Invoke-Expression; '' } catch { "$_" }
 Assert ($refused -match 'does not match' -and -not (Test-Path $folder)) 'a changed download is refused, and nothing is installed'
 $global:digest = $digest
+$global:answers.'^Type AGREE' = 'no'
+$command | Invoke-Expression
+Assert (-not (Test-Path $folder)) 'nothing is installed without accepting the terms'
+$global:answers.'^Type AGREE' = 'AGREE'
 # GitHub's servers come with IIS loosened. Make this one as strict as a new Windows Server.
 $appcmd = "$env:SystemRoot\System32\inetsrv\appcmd.exe"
 Install-WindowsFeature Web-Server, Web-Mgmt-Console, Web-Scripting-Tools | Out-Null
@@ -112,7 +116,7 @@ try {
     Assert ($node -and -not ($node | Where-Object LocalAddress -ne '127.0.0.1')) 'the app can be reached only through IIS'
 
     # Running the same command again updates it. It must ask only whether to.
-    $global:answers = @{ '^Asset Desk is already installed' = 'y' }
+    $global:answers = @{ '^Asset Desk is already installed' = 'y'; '^Type AGREE' = 'AGREE' }
     $command | Invoke-Expression
     Assert ((Get-Page '/login').Status -eq 200) 'the site still opens after an update'
     Assert ((Get-Content "$folder\.env" -Raw) -eq $settings) 'an update keeps the settings'
@@ -124,7 +128,7 @@ function Invoke-RestMethod { [pscustomobject]@{ tag_name = 'v-test'; assets = @(
 function Invoke-WebRequest { param(`$Uri, `$OutFile, [switch]`$UseBasicParsing) Copy-Item '$zip' `$OutFile }
 Get-Content '$root\guide\install.ps1' -Raw | Invoke-Expression
 "@ | Set-Content "$env:RUNNER_TEMP\seven.ps1"
-    & cmd.exe /c "echo y| pwsh.exe -NoProfile -ExecutionPolicy Bypass -File `"$env:RUNNER_TEMP\seven.ps1`""
+    & cmd.exe /c "(echo AGREE& echo y)| pwsh.exe -NoProfile -ExecutionPolicy Bypass -File `"$env:RUNNER_TEMP\seven.ps1`""
     Assert ($LASTEXITCODE -eq 0 -and (Get-Item "$folder\version.txt").LastWriteTimeUtc -ne [datetime]'2020-01-01') 'the command also works from PowerShell 7'
     Assert ((Get-Page '/login').Status -eq 200) 'and the site still opens'
 }

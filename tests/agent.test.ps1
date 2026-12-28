@@ -46,6 +46,7 @@ if ($env:TEST_SERVER) {
     Assert ($message -like '*token is not valid*') 'a refused report says why'
 }
 
+[void](Get-Functions (Get-Content (Join-Path $PSScriptRoot '../deploy/iis/Inbox.ps1') -Raw))
 foreach ($file in 'deploy/iis/Setup.ps1', 'guide/install.ps1') {
     [void](Get-Functions "function Test-Parses {}`n$(Get-Content (Join-Path $PSScriptRoot "../$file") -Raw)")
     Write-Host "ok - $file parses"

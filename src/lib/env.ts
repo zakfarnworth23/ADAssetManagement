@@ -34,6 +34,10 @@ export const remoteControlHost = () => env('REMOTE_CONTROL_HOST');
 const adSettings = ['AD_SERVERS', 'AD_NETBIOS', 'AD_BASE_DN', 'AD_ADMIN_GROUP'];
 export const usesDirectory = () => env('SIGN_IN').toLowerCase() === 'ad';
 
+/** Set by the installer: where computers hand their details in, and what the collector there proves itself with. */
+export const inventoryShare = () => env('INVENTORY_SHARE');
+export const inboxToken = () => env('INBOX_TOKEN');
+
 const entraSettings = ['ENTRA_TENANT_ID', 'ENTRA_CLIENT_ID', 'ENTRA_CLIENT_SECRET'];
 export const usesEntra = () => !usesDirectory() && entraSettings.some((name) => env(name));
 
@@ -72,6 +76,8 @@ export function configProblems(): string[] {
   if (remoteControlHost() && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(remoteControlHost())) {
     problems.push('REMOTE_CONTROL_HOST must be a full computer name, such as remote.school.local.');
   }
+
+  if (inboxToken() && inboxToken().length < 40) problems.push('INBOX_TOKEN is too short.');
 
   const database = databaseUrl();
   if (!database) problems.push('The database is missing. Connect Supabase, or set DATABASE_URL.');

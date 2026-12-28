@@ -1,12 +1,13 @@
 import { gunzipSync } from 'node:zlib';
 import type { APIRoute } from 'astro';
-import { checkAgentToken, ReportError, saveInventory, saveReport } from '../../lib/agent.ts';
+import { answerPoll, ReportError, saveInventory, saveReport, whoSent } from '../../lib/agent.ts';
 
 const MAX_SIZE = 40 * 1024 * 1024;
 
 /** The body is gzipped JSON. Vercel accepts at most 4.5 MB, which is room for tens of thousands of people. */
 export const POST: APIRoute = async ({ request }) => {
-  if (!(await checkAgentToken(request.headers.get('authorization')))) {
+  const sender = await whoSent(request.headers.get('authorization'));
+  if (!sender) {
     return Response.json({ error: 'The agent token is not valid.' }, { status: 401 });
   }
   let report;
@@ -17,8 +18,9 @@ export const POST: APIRoute = async ({ request }) => {
     return Response.json({ error: 'The report could not be read.' }, { status: 400 });
   }
   try {
-    // The agent sends one of two things: hardware details, or everyone in Active Directory.
-    if (report?.items) return Response.json(await saveInventory(report.items));
+    // Each token can do only its own job.
+    if (sender === 'inbox') return Response.json(await saveInventory(report?.items));
+    if (report?.poll) return Response.json(await answerPoll(report.roles));
     const { people, computers } = await saveReport(report ?? {});
     return Response.json({ people, computers });
   } catch (error) {

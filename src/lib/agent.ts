@@ -1,7 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { all, audit, getSetting, one, write, type Actor, type Statement, type Value } from './db.ts';
 import { FormError, isDuplicate, nextNumber } from './assets.ts';
-import { assetPrefix, remoteControlHost } from './env.ts';
+import { limitSessions } from './auth.ts';
+import { assetPrefix, env, inboxToken, inventoryShare, remoteControlHost, usesDirectory } from './env.ts';
 import { cleanInventory, registerFields, type Inventory } from './inventory.ts';
 
 export interface AgentStatus {
@@ -53,10 +54,25 @@ export async function createAgentToken(actor: Actor) {
 
 export const hasAgentToken = async () => Boolean(await getSetting('agent_token'));
 
-export async function checkAgentToken(header: string | null) {
-  const saved = await getSetting('agent_token');
+/** Who sent this: the agent on a domain controller, or the collector of hardware details on the app server. */
+export async function whoSent(header: string | null): Promise<'agent' | 'inbox' | undefined> {
   const token = header?.match(/^Bearer (\S+)$/)?.[1];
-  return Boolean(saved && token && timingSafeEqual(Buffer.from(saved, 'hex'), hash(token)));
+  if (!token) return undefined;
+  if (inboxToken() && timingSafeEqual(hash(inboxToken()), hash(token))) return 'inbox';
+  const saved = await getSetting('agent_token');
+  return saved && timingSafeEqual(Buffer.from(saved, 'hex'), hash(token)) ? 'agent' : undefined;
+}
+
+/** What the agent asks every two minutes. It says who is in the app's groups now, if people sign in with AD. */
+export async function answerPoll(roles: unknown) {
+  if (usesDirectory() && roles && typeof roles === 'object') await limitSessions(roles as Record<string, unknown>);
+  return {
+    report: (await getSetting('report_wanted')) ?? null,
+    share: inventoryShare(),
+    groups: usesDirectory()
+      ? { Admin: env('AD_ADMIN_GROUP'), Technician: env('AD_TECHNICIAN_GROUP'), Viewer: env('AD_VIEWER_GROUP') }
+      : null,
+  };
 }
 
 export async function agentStatus(): Promise<(AgentStatus & { late: boolean }) | undefined> {
@@ -265,7 +281,7 @@ async function registerComputers() {
 }
 
 // --- Hardware details ---------------------------------------------------------
-// Each computer reads its own hardware and hands it to the agent, which passes it on here.
+// Each computer reads its own hardware and hands it in on the app server, which passes it on here.
 
 /** Save what computers said about themselves. Returns the names of those someone wants refreshed. */
 export async function saveInventory(items: unknown) {
@@ -291,11 +307,10 @@ export async function saveInventory(items: unknown) {
       },
     ]);
   }
-  await write([putSetting('agent_seen', new Date().toISOString())]);
   const waiting = await all<{ name: string }>(
     'SELECT c.name FROM refreshes r JOIN computers c ON c.id = r.computer_id WHERE c.active = 1 ORDER BY r.at LIMIT 5000',
   );
-  return { refresh: waiting.map((c) => c.name), report: (await getSetting('report_wanted')) ?? null };
+  return { refresh: waiting.map((c) => c.name) };
 }
 
 export async function computerDetails(computerId: number | undefined): Promise<(Details & { waiting: boolean }) | undefined> {

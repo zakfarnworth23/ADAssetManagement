@@ -22,5 +22,9 @@ a password or secret.
 GitHub tests it, builds it on Windows and attaches the download, which takes a few
 minutes. The install command then uses it.
 
+The text of `TERMS.md` is what installers and Admins accept. If you change it, change
+`TERMS_VERSION` in `src/lib/terms.ts` too, and every installation asks its Admin again. Have a
+solicitor read it before you rely on it.
+
 Whoever controls this site and repository controls what other organisations run
 beside their domain controllers. Protect both with MFA, and review every change.

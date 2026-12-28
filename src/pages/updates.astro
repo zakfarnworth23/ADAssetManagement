@@ -1,0 +1,51 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { agentStatus } from '../lib/agent.ts';
+import { showDate } from '../lib/assets.ts';
+import { AGENT_VERSION, installedVersion, isNewer, REPOSITORY, updates, updatesOff } from '../lib/updates.ts';
+
+if (Astro.request.method === 'POST') {
+  await updates(true);
+  return Astro.redirect('/updates', 303);
+}
+const [state, agent] = await Promise.all([updates(), agentStatus()]);
+const installed = installedVersion();
+const known = /^\d+\.\d+\.\d+$/.test(installed);
+const releases = state?.releases ?? [];
+const newest = releases.find((r) => r.download);
+const update = known && newest && isNewer(newest.version, installed) ? newest : undefined;
+const agentOld = agent && /^\d+\.\d+\.\d+$/.test(agent.version) && isNewer(AGENT_VERSION, agent.version);
+const checked = state && new Date(state.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London' });
+---
+<Layout title="Updates" section="Updates">
+  <div class="row between">
+    <h1>{update ? `Version ${update.version} is ready` : known && newest ? 'You have the newest version' : 'Updates'}</h1>
+    {!updatesOff() && <form method="post"><button class="button line">Check now</button></form>}
+  </div>
+  {updatesOff() && <p>Checking for updates is turned off by UPDATE_CHECK. See <a href={`https://github.com/${REPOSITORY}/releases`}>the releases on GitHub</a>.</p>}
+  {state?.failed && <p class="error">GitHub could not be reached, so this may be out of date. The server needs outgoing HTTPS to api.github.com.</p>}
+  <dl>
+    <div><dt>Installed</dt><dd>{known ? installed : 'Not from a release'}</dd></div>
+    {newest && <div><dt>Newest</dt><dd>{newest.version}, {showDate(newest.date)}</dd></div>}
+    {agent && <div><dt>Agent on {agent.host}</dt><dd>{agent.version}{agentOld && ` (${AGENT_VERSION} is ready)`}</dd></div>}
+    {checked && <div><dt>Last checked</dt><dd>{checked}</dd></div>}
+  </dl>
+  {agentOld && <p class="note">Your agent is older than this app. Download it again from the <a href="/agent">Agent</a> page and install it over the old one. It keeps your OUs.</p>}
+  {newest?.download && (
+    <section class="panel ink">
+      <h2>{update ? `Install ${update.version}` : 'Install or repair'}</h2>
+      <p>On the server, in PowerShell as administrator. Your settings and data are kept, and the site is away for about a minute.</p>
+      <code>irm https://assetdesk.farnworth.org.uk/install.ps1 | iex</code>
+      <p>Or download it, unzip it on the server, and run Setup.ps1 as administrator.</p>
+      <div class="row"><a class="button yellow" href={newest.download.url}>Download {newest.version} ({Math.round(newest.download.size / 1e6)} MB)</a></div>
+      <p class="muted">SHA-256: {newest.download.sha256}</p>
+      <p class="muted">This page can't install it for you. The site isn't allowed to change its own program, so someone who broke in couldn't either.</p>
+    </section>
+  )}
+  {releases.length > 0 && (
+    <section class="stack">
+      <h2>What changed</h2>
+      {releases.map((r) => <article class="ruled"><h3>{r.version} <span class="muted">{showDate(r.date)}</span></h3><p class="notes">{r.notes || 'No notes.'}</p><p><a href={r.page}>See it on GitHub</a></p></article>)}
+    </section>
+  )}
+</Layout>

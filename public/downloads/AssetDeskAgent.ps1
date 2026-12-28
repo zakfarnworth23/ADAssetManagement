@@ -12,8 +12,8 @@
   has those computers read their own hardware details and hand them in.
 
   It runs as a scheduled task under the low-privilege NETWORK SERVICE account and only makes
-  outgoing connections. The web app can ask it for one thing: fresh details of computers
-  that it already knows.
+  outgoing connections. The web app can ask it for one thing: to read Active Directory again
+  now. No computer sends anything to a domain controller.
 
   Choose the OUs again with:  .\AssetDeskAgent.ps1 -ChooseOUs
   Remove it with:             .\AssetDeskAgent.ps1 -Uninstall
@@ -41,8 +41,6 @@ $DataFolder = Join-Path $env:ProgramData 'AssetDesk'
 $ConfigFile = Join-Path $DataFolder 'agent.json'
 $LogFile = Join-Path $DataFolder 'agent.log'
 $StateFile = Join-Path $DataFolder 'agent.state'
-$DevicesFolder = Join-Path $DataFolder 'Devices'
-$ShareName = 'AssetDesk$'
 $PolicyName = 'Asset Desk inventory'
 
 # Each computer runs this on itself. Source: agent/Get-DeviceDetails.ps1
@@ -257,46 +255,28 @@ function Send-ToApp($Config, $Content) {
 
 function Send-Report($Config) { Send-ToApp $Config (Get-Report $Config) }
 
-# Windows records which computer wrote each file. Believe a file only if it is about that computer.
-function Test-Writer([string]$Path, [string]$Computer) {
-    $owner = (Get-Acl $Path).GetOwner([Security.Principal.SecurityIdentifier]).Value
-    # This domain controller writes to its own share as SYSTEM or an administrator.
-    if ($Computer -eq $env:COMPUTERNAME) { return $owner -in 'S-1-5-18', 'S-1-5-32-544' }
-    try { $owner -eq (Get-ADComputer $Computer).SID.Value } catch { $false }
-}
-
-function Read-Inbox {
-    foreach ($file in Get-ChildItem "$DevicesFolder\inbox" -File | Sort-Object LastWriteTime | Select-Object -First 200) {
-        if ($file.Extension -eq '.tmp' -and $file.LastWriteTime -gt (Get-Date).AddHours(-1)) { continue }
-        $item = $null
-        if ($file.Name -match '^([A-Za-z0-9-]{1,63})\.[0-9a-f]{32}\.json$' -and $file.Length -lt 200KB) {
-            $computer = $Matches[1]
-            if (Test-Writer $file.FullName $computer) {
-                try { $item = @{ computer = $computer; data = Get-Content $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } } catch { $item = $null }
-            }
-            if (-not $item) { Write-Log "Ignored $($file.Name): it was not written by that computer, or is damaged." }
-        }
-        [pscustomobject]@{ Path = $file.FullName; Item = $item }
+# Who is in each of the app's groups now, so that removing someone takes effect within minutes. The
+# groups were fixed when the agent was installed: the web app can't ask about any others.
+function Get-Roles($Groups) {
+    $roles = @{}
+    foreach ($role in 'Admin', 'Technician', 'Viewer') {
+        $dn = $Groups.$role
+        if (-not $dn) { continue }
+        [void](Get-ADGroup $dn)
+        $safe = $dn.Replace('\', '\5c').Replace('*', '\2a').Replace('(', '\28').Replace(')', '\29')
+        # The first number follows groups inside groups. The second leaves out disabled accounts.
+        $filter = "(&(memberOf:1.2.840.113556.1.4.1941:=$safe)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))"
+        $roles[$role] = @(Get-ADUser -LDAPFilter $filter | ForEach-Object { $_.SamAccountName })
     }
-}
-
-# Leaves a note for each computer someone wants refreshed. Computers can read these but not write them.
-function Set-Requests([string[]]$Names) {
-    $wanted = @($Names | Where-Object { $_ -match '^[A-Za-z0-9-]{1,63}$' })
-    foreach ($old in Get-ChildItem "$DevicesFolder\requests" -File) { if ($old.Name -notin $wanted) { Remove-Item $old.FullName -Force } }
-    foreach ($name in $wanted) { if (-not (Test-Path "$DevicesFolder\requests\$name")) { New-Item -ItemType File -Path "$DevicesFolder\requests\$name" | Out-Null } }
+    $roles
 }
 
 function Invoke-Agent {
     $config = Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
     $state = if (Test-Path $StateFile) { Get-Content $StateFile -Raw | ConvertFrom-Json } else { [pscustomobject]@{ reported = ''; wanted = '' } }
-
-    $files = @(if (Test-Path $DevicesFolder) { Read-Inbox })
-    $items = @($files | Where-Object Item | ForEach-Object { $_.Item })
-    $answer = Send-ToApp $config @{ items = $items }
-    $files | ForEach-Object { Remove-Item $_.Path -Force }
-    if ($items) { Write-Log "Sent the details of $($items.Count) computers." }
-    if (Test-Path $DevicesFolder) { Set-Requests @($answer.refresh) }
+    $poll = @{ poll = $true }
+    if ($config.Groups) { Import-Module ActiveDirectory; $poll.roles = Get-Roles $config.Groups }
+    $answer = Send-ToApp $config $poll
 
     $due = -not $state.reported -or ([datetime]::UtcNow - [datetime]::new([long]$state.reported)).TotalMinutes -ge $config.EveryMinutes
     if ($due -or "$($answer.report)" -ne $state.wanted) {
@@ -405,22 +385,6 @@ function Set-FolderAccess([string]$Path, $Rules) {
 
 function Get-OwnRules { New-Rule 'S-1-5-18' FullControl; New-Rule 'S-1-5-32-544' FullControl; New-Rule 'S-1-5-20' Modify }
 
-# Computers can add a file to the inbox and see their own requests. They can't list, read or change
-# anything that another computer handed in.
-function New-DeviceShare([string]$DomainSid) {
-    $computers = "$DomainSid-515", "$DomainSid-516"
-    New-Item -ItemType Directory -Path "$DevicesFolder\inbox", "$DevicesFolder\requests" -Force | Out-Null
-    Set-FolderAccess $DevicesFolder @(Get-OwnRules; $computers | ForEach-Object { New-Rule $_ 'ReadAttributes,Traverse' None })
-    Set-FolderAccess "$DevicesFolder\requests" @(Get-OwnRules; $computers | ForEach-Object { New-Rule $_ ReadAndExecute })
-    Set-FolderAccess "$DevicesFolder\inbox" @(Get-OwnRules
-        $computers | ForEach-Object { New-Rule $_ 'CreateFiles,ReadAttributes,Traverse' None }
-        New-Rule 'S-1-3-0' Modify ObjectInherit InheritOnly)
-    if (-not (Get-SmbShare -Name $ShareName -ErrorAction SilentlyContinue)) {
-        $names = $computers | ForEach-Object { (New-Object Security.Principal.SecurityIdentifier $_).Translate([Security.Principal.NTAccount]).Value }
-        New-SmbShare -Name $ShareName -Path $DevicesFolder -ChangeAccess $names -EncryptData $true -CachingMode None | Out-Null
-    }
-}
-
 function New-TaskXml([string]$Script, [string]$Share) {
     $e = { param($t) [Security.SecurityElement]::Escape($t) }
     $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Script`" -Share `"$Share`""
@@ -432,11 +396,10 @@ function New-TaskXml([string]$Script, [string]$Share) {
 }
 
 # Creates or updates the Group Policy, and links it to the chosen OUs.
-function Publish-Policy([string[]]$OUs, [string[]]$Before) {
+function Publish-Policy([string[]]$OUs, [string[]]$Before, [string]$Share) {
     Import-Module GroupPolicy
     $domain = Get-ADDomain
     $me = "$env:COMPUTERNAME.$($domain.DNSRoot)"
-    New-DeviceShare $domain.DomainSID.Value
     $policy = Get-GPO -Name $PolicyName -Server $me -ErrorAction SilentlyContinue
     if (-not $policy) { $policy = New-GPO -Name $PolicyName -Server $me -Comment 'Computers hand their hardware details to Asset Desk. Made by AssetDeskAgent.ps1.' }
     $id = "{$($policy.Id.ToString().ToUpper())}"
@@ -444,7 +407,7 @@ function Publish-Policy([string[]]$OUs, [string[]]$Before) {
     New-Item -ItemType Directory -Path "$folder\Machine\AssetDesk", "$folder\Machine\Preferences\ScheduledTasks" -Force | Out-Null
     Set-Content "$folder\Machine\AssetDesk\Get-DeviceDetails.ps1" $DeviceScript -Encoding UTF8
     $script = "\\$($domain.DNSRoot)\SYSVOL\$($domain.DNSRoot)\Policies\$id\Machine\AssetDesk\Get-DeviceDetails.ps1"
-    Set-Content "$folder\Machine\Preferences\ScheduledTasks\ScheduledTasks.xml" (New-TaskXml $script "\\$me\$ShareName") -Encoding UTF8
+    Set-Content "$folder\Machine\Preferences\ScheduledTasks\ScheduledTasks.xml" (New-TaskXml $script $Share) -Encoding UTF8
 
     # Tell Windows that this policy contains a scheduled task, and that it has changed.
     $object = Get-ADObject "CN=$id,CN=Policies,CN=System,$($domain.DistinguishedName)" -Properties versionNumber -Server $me
@@ -474,11 +437,25 @@ function Set-RegisterOUs($Config) {
     $Config.RegisterOU = @(Select-OUs $before)
     if (-not $Config.RegisterOU) { Write-Host 'No OUs are ticked, so computers are listed on the Agent page but not added to the register.'; return }
     $Config.RegisterOU | ForEach-Object { Write-Host "  $_" }
-    Write-Host 'Asset Desk can also read each computer''s maker, model, battery and so on. This makes a Group Policy and links it to those OUs.'
-    if ((Read-Host 'Create or update that Group Policy? (y/n)') -match '^y') {
-        Publish-Policy $Config.RegisterOU @($Config.PolicyOU)
+    if (-not $Config.Share) {
+        Write-Host 'Hardware details need Asset Desk to run on your own Windows server, so that step is left out.'
+        return
+    }
+    Write-Host "`nAsset Desk can also read each computer's maker, model, battery and so on. This makes a Group Policy,"
+    Write-Host "linked to those OUs, that has each computer hand its own details in to the app server:  $($Config.Share)"
+    if ((Read-Host 'Is that your app server, and shall I create or update the policy? (y/n)') -match '^y') {
+        Publish-Policy $Config.RegisterOU @($Config.PolicyOU) $Config.Share
         $Config.PolicyOU = $Config.RegisterOU
     }
+}
+
+# The app says where details are handed in and which groups may sign in. Both are shown to the person
+# installing this and then kept, so a break-in on the website can't change them later.
+function Set-AppFacts($Config) {
+    $about = Send-ToApp $Config @{ poll = $true }
+    $domain = [regex]::Escape((Get-ADDomain).DNSRoot)
+    $Config.Share = if ("$($about.share)" -match "^\\\\[a-z0-9-]+\.$domain\\AssetDesk\$`$") { $about.share } else { '' }
+    $Config.Groups = $about.groups
 }
 
 function Save-Config($Config) { $Config | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8 }
@@ -523,6 +500,8 @@ function Install-Agent {
         ComputerOU   = @($ComputerOU)
         RegisterOU   = @()
         PolicyOU     = @()
+        Share        = ''
+        Groups       = $null
         EveryMinutes = $EveryMinutes
     }
     Write-Host 'Sending a first report...'
@@ -536,6 +515,11 @@ function Install-Agent {
     }
     if (Test-Path $StateFile) { Remove-Item $StateFile -Force }
     Set-FolderAccess $DataFolder @(Get-OwnRules)
+    Set-AppFacts $config
+    if ($config.Groups) {
+        Write-Host "`nTo end access within minutes when someone leaves, it will watch who is in these groups:"
+        'Admin', 'Technician', 'Viewer' | ForEach-Object { if ($config.Groups.$_) { Write-Host "  $($config.Groups.$_)" } }
+    }
     Save-Config $config
     Set-RegisterOUs $config
     Save-Config $config
@@ -555,7 +539,6 @@ function Install-Agent {
 function Uninstall-Agent {
     Assert-Administrator
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
-    if (Get-SmbShare -Name $ShareName -ErrorAction SilentlyContinue) { Remove-SmbShare -Name $ShareName -Force }
     foreach ($file in $ConfigFile, $StateFile, $LogFile, "$LogFile.old", (Join-Path $ProgramFolder 'AssetDeskAgent.ps1')) {
         if (Test-Path $file) { Remove-Item $file -Force }
     }
@@ -569,6 +552,7 @@ if (-not (Test-Path $ConfigFile)) { throw 'The agent is not installed. Run this 
 if ($ChooseOUs) {
     Assert-Administrator
     $config = Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    Set-AppFacts $config
     Set-RegisterOUs $config
     Save-Config $config
     if (Test-Path $StateFile) { Remove-Item $StateFile -Force }

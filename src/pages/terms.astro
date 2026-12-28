@@ -1,0 +1,23 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { Content } from '../../TERMS.md';
+import { can } from '../lib/auth.ts';
+import { acceptTerms, termsAccepted, TERMS_VERSION } from '../lib/terms.ts';
+
+const { user } = Astro.locals;
+if (Astro.request.method === 'POST') {
+  if ((await Astro.request.formData()).get('agree') !== 'yes') return Astro.redirect('/terms', 303);
+  await acceptTerms(user);
+  return Astro.redirect('/', 303);
+}
+const accepted = await termsAccepted();
+---
+<Layout title="Terms of use">
+  <article class="terms"><Content /></article>
+  {accepted ? <p class="note">These terms were accepted for your organisation.</p> : can(user, 'Admin') ? (
+    <form method="post" class="stack ruled">
+      <label class="check"><input type="checkbox" name="agree" value="yes" required />I accept these terms (version {TERMS_VERSION}) for my organisation, and I am allowed to.</label>
+      <div><button class="button">Accept and continue</button></div>
+    </form>
+  ) : <p class="error">An Admin has to accept these terms before anyone can use Asset Desk.</p>}
+</Layout>

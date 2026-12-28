@@ -37,6 +37,15 @@ to `login.microsoftonline.com`.
 If a page says "not set up yet", it lists what is missing. Logs are in
 `C:\inetpub\AssetDesk\logs`.
 
+## Updates
+
+Admins have an **Updates** page. It asks GitHub for new versions twice a day at most, shows what
+changed, and gives the install command and a download. It cannot install them itself: the site
+has no right to change its own program. To never ask GitHub, set `UPDATE_CHECK=off` in `.env`.
+
+Setup also installs a small collector, `Asset Desk Inbox`, which receives hardware details from
+your computers on this server. See [windows.md](windows.md).
+
 ## Labels
 
 The labels page prints Avery sheets, common label printers, and any size you type in, for
@@ -52,7 +61,7 @@ search box.
   Keep the copies as safe as the original.
 - **Protect:** use BitLocker on the drive, install Windows and app updates, and allow only
   the networks that need it through the firewall. Port 443 is enough.
-- **Remove:** delete the `AssetDesk` website and application pool in IIS Manager, then
+- **Remove:** run `& 'C:\Program Files\AssetDeskInbox\Inbox.ps1' -Uninstall`, delete the `AssetDesk` website and application pool in IIS Manager, then
   `C:\inetpub\AssetDesk`. That folder holds your data.
 
 ## Another web server

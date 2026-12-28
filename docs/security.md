@@ -13,12 +13,15 @@
   can be ended at once. Cookies are `__Host-`, HttpOnly and Secure.
 - **No cross-site use.** Form posts must come from this app's own address, and the
   content security policy allows no inline or outside scripts.
-- **The domain controller takes almost no orders.** The agent only makes outgoing calls. The
-  app can ask it for one thing: fresh details of computers it already reported. It cannot
-  send commands, or choose which computers run the inventory script. The token can only
-  deliver reports, and works for one domain.
+- **The domain controller receives nothing.** The agent only makes outgoing calls. The app can
+  ask it for one thing: to read Active Directory again now. Where computers send their details
+  and which groups it reports on are shown when it is installed, and the app can't change them
+  afterwards.
+- **Access ends quickly.** With AD sign-in, someone removed from a group is signed out, or
+  loses the higher role, within a few minutes. The agent's answer can only take access away.
 - **No account can log in to every computer.** Each computer reads itself and hands the
-  result in. It cannot see or fake another's.
+  result in, to a folder on the app server with a hard size limit. It cannot see or fake
+  another's.
 - **Remote control uses the technician's own Windows rights.** The app holds no
   Windows password. The helper opens only computers in your domain.
 - **A private database.** Supabase publishes its `public` schema through a web API. These
@@ -33,8 +36,8 @@
 
 - Active Directory sign-in has no MFA. Keep that version on your own network or VPN, or use
   Entra ID.
-- Removing someone's role takes effect at their next sign-in, up to eight hours
-  later. To cut them off now, use **Audit log > Sign everyone out**.
+- With Entra ID, removing someone's role takes effect at their next sign-in, up to eight
+  hours later. To cut them off now, use **Audit log > Sign everyone out**.
 - Anyone with the Supabase, Vercel or GitHub accounts, or admin rights on an IIS server, controls the app and can alter
   its data, audit log included. Use MFA and few owners.
 - The audit log records that remote control was *requested*. Windows event logs show

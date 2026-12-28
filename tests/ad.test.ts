@@ -6,6 +6,7 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { after, before, test } from 'node:test';
 import { createClient } from '@libsql/client';
 
@@ -39,6 +40,7 @@ async function startApp(port: number, extra: Record<string, string>) {
   throw new Error('The app did not start.');
 }
 
+const good = 'Right-Pass1!';
 let visitor = 0;
 /** Sign in from a new address each time, unless one is given. */
 async function signIn(username: string, password: string, ip = `10.0.${++visitor}.1`) {
@@ -54,12 +56,16 @@ async function signIn(username: string, password: string, ip = `10.0.${++visitor
 }
 const open = (path: string, cookie: string) => fetch(APP + path, { headers: { Cookie: cookie }, redirect: 'manual' }).then((r) => r.status);
 
-before(() => startApp(4881, {}));
+before(async () => {
+  await startApp(4881, {});
+  const { cookie } = await signIn('admin', good);
+  const accepted = await fetch(`${APP}/terms`, { method: 'POST', redirect: 'manual', headers: { Origin: APP, Cookie: cookie }, body: new URLSearchParams({ agree: 'yes' }) });
+  assert.equal(accepted.status, 303);
+});
 after(() => {
   for (const child of children) child.kill();
   rmSync(folder, { recursive: true });
 });
-const good = 'Right-Pass1!';
 
 test('group membership decides the role, including groups inside groups', async () => {
   const access = async (user: string) => {
@@ -118,6 +124,24 @@ test('other ways in are off, and an untrusted directory is refused', async () =>
     await startApp(port, { PUBLIC_URL: `http://localhost:${port}`, ...extra });
     assert.equal((await fetch(`http://localhost:${port}/login`)).status, 503, JSON.stringify(extra));
   }
+});
+
+test('leaving a group ends access within one check, and the agent can never raise a role', async () => {
+  const admin = (await signIn('admin', good)).cookie;
+  const tech = (await signIn('tech', good)).cookie;
+  const viewer = (await signIn('viewer', good)).cookie;
+  const page = await fetch(`${APP}/agent`, { method: 'POST', headers: { Origin: APP, Cookie: admin }, body: new URLSearchParams({ action: 'token' }) }).then((r) => r.text());
+  const token = page.match(/not shown again:<\/b><code[^>]*>([\w-]{43})</)![1];
+  const poll = (roles?: object) =>
+    fetch(`${APP}/api/report`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: gzipSync(JSON.stringify({ poll: true, roles })) }).then((r) => r.json());
+  assert.deepEqual((await poll()).groups, { Admin: group('Admins'), Technician: group('Technicians'), Viewer: group('Viewers') });
+  assert.equal(await open('/audit', admin), 200, 'no answer about groups changes nothing');
+  await poll({ Admin: ['ADMIN', 'viewer'], Technician: [], Viewer: ['tech', 'viewer'] });
+  assert.equal(await open('/audit', admin), 200);
+  assert.deepEqual([await open('/', tech), await open('/assets/new', tech)], [200, 403], 'a Technician who is now only a Viewer');
+  assert.equal(await open('/audit', viewer), 403, 'a Viewer is not made an Admin');
+  await poll({ Admin: [], Technician: [], Viewer: ['tech', 'viewer'] });
+  assert.equal(await open('/', admin), 302, 'an Admin who left every group is signed out');
 });
 
 test('every attempt is in the audit log, without passwords', async () => {

@@ -23,7 +23,8 @@ for (const folder of packages) {
   for (const name of readdirSync(join(root, folder))) if (/^(licen[cs]e|notice|copying)/i.test(name)) copy(`${folder}/${name}`);
 }
 copy('LICENSE');
-for (const name of ['Setup.ps1', 'Install-Site.ps1', 'web.config']) copy(`deploy/iis/${name}`, name);
+copy('TERMS.md', 'TERMS.txt');
+for (const name of ['Setup.ps1', 'Install-Site.ps1', 'Inbox.ps1', 'web.config']) copy(`deploy/iis/${name}`, name);
 copy('.env.example');
 if (process.platform === 'win32') {
   mkdirSync(join(release, 'node'));

@@ -25,7 +25,7 @@ const [agent, hasToken, computers, places] = await Promise.all([agentStatus(), h
   <div class="columns">
     <section class="stack">
       <h1>{!agent ? 'Connect Active Directory' : agent.late ? `${agent.host} has stopped reporting` : `${agent.host} is reporting`}</h1>
-      <p>The agent only reads Active Directory and only sends data out. This app can ask it for one thing: fresh details of computers it already knows.</p>
+      <p>The agent only reads Active Directory and only sends data out. This app can ask it for one thing: to read it again now.</p>
       {agent && <dl>
         <div><dt>Last report</dt><dd>{new Date(agent.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London' })}</dd></div>
         <div><dt>Domain</dt><dd>{agent.domain}</dd></div>

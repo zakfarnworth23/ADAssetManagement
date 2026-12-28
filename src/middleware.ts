@@ -1,5 +1,6 @@
 import { defineMiddleware } from 'astro:middleware';
 import { authority, can, currentUser, type Role } from './lib/auth.ts';
+import { termsAccepted } from './lib/terms.ts';
 import { configProblems, env, publicUrl, usesEntra } from './lib/env.ts';
 
 /**
@@ -12,6 +13,7 @@ const access: Record<string, [view: Role | 'anyone' | 'nobody', submit: Role | '
   '/auth/start': ['anyone', 'nobody'],
   '/auth/callback': ['anyone', 'nobody'],
   '/api/report': ['nobody', 'anyone'], // The agent. It proves itself with its own token.
+  '/terms': ['Viewer', 'Admin'],
   '/logout': ['nobody', 'Viewer'],
   '/': ['Viewer', 'nobody'],
   '/scan': ['Viewer', 'nobody'],
@@ -27,6 +29,7 @@ const access: Record<string, [view: Role | 'anyone' | 'nobody', submit: Role | '
   '/refresh': ['nobody', 'Technician'],
   '/api/remote': ['nobody', 'Technician'],
   '/agent': ['Admin', 'Admin'],
+  '/updates': ['Admin', 'Admin'],
   '/audit': ['Admin', 'Admin'],
 };
 
@@ -108,6 +111,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
     }
     if (!can(user, needed)) return protect(plain(403, `Only a ${needed} can do that. Your role is ${user.role}.`));
     context.locals.user = user;
+    // Nobody uses the app until an Admin has accepted the terms for the organisation.
+    if (!['/terms', '/logout'].includes(context.routePattern) && !(await termsAccepted())) {
+      return protect(reading && !context.routePattern.startsWith('/api/') ? context.redirect('/terms') : plain(403, 'An Admin has to accept the terms of use first.'));
+    }
   }
   return protect(await next());
 });

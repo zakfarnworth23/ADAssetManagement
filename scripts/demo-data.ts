@@ -3,6 +3,7 @@ import { saveInventory, saveReport } from '../src/lib/agent.ts';
 import { countAssets } from '../src/lib/assets.ts';
 import { write } from '../src/lib/db.ts';
 import { env } from '../src/lib/env.ts';
+import { acceptTerms } from '../src/lib/terms.ts';
 
 if (!env('ENVIRONMENT_NAME')) throw new Error('ENVIRONMENT_NAME is empty, so this looks like the live system. Stopping.');
 if (await countAssets()) throw new Error('This database already has assets in it. Stopping.');
@@ -73,4 +74,5 @@ await saveInventory([
   { computer: 'LIB-PC-02', data: pc('HP', 'HP ProDesk 400 G9', 'Desktop', { security: { tpm: '2.0', secureBoot: true, encrypted: false }, volumes: [{ letter: 'C:', bytes: 237 * gb, free: 14 * gb }] }) },
   { computer: 'YR8-CB-11', data: pc('LENOVO', '300e Yoga Gen 4', 'Laptop', { battery: { health: 52, charge: 20 } }) },
 ]);
+await acceptTerms({ name: 'Demo data', username: 'demo', role: 'Admin', ip: null });
 process.exit();

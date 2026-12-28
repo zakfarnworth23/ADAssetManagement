@@ -12,7 +12,7 @@ const { user } = Astro.locals;
 const links = user && [
   ['Overview', '/'],
   ['Assets', '/assets'],
-  ...(can(user, 'Admin') ? [['Agent', '/agent'], ['Audit log', '/audit']] : []),
+  ...(can(user, 'Admin') ? [['Agent', '/agent'], ['Audit log', '/audit'], ['Updates', '/updates']] : []),
 ];
 const environment = env('ENVIRONMENT_NAME');
 ---
@@ -40,5 +40,6 @@ const environment = env('ENVIRONMENT_NAME');
       </div>
     </header>
     <main><slot /></main>
+    {user && <footer><a href="/terms">Terms of use</a></footer>}
   </body>
 </html>

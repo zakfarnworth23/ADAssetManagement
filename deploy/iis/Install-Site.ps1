@@ -94,6 +94,16 @@ if (-not (Test-Path "$Folder\.env")) {
     foreach ($name in $Settings.Keys) { $text = Set-Setting $text $name $Settings[$name] }
     [IO.File]::WriteAllText("$Folder\.env", $text)
 }
+else {
+    # An update changes only these two, which an older version may not have.
+    $text = [IO.File]::ReadAllText("$Folder\.env")
+    foreach ($name in 'INBOX_TOKEN', 'INVENTORY_SHARE') {
+        if (-not $Settings[$name]) { continue }
+        if ($text -notmatch "(?m)^(# )?$name=") { $text = $text.TrimEnd() + "`r`n$name=`r`n" }
+        $text = Set-Setting $text $name $Settings[$name]
+    }
+    [IO.File]::WriteAllText("$Folder\.env", $text)
+}
 
 # The app does the signing in, so IIS lets requests through as this website's own account.
 if (-not (Get-Website | Where-Object Name -eq $SiteName)) {

@@ -10,9 +10,17 @@ $embedded = $ast.Find({ $args[0] -is [Management.Automation.Language.AssignmentS
 $source = (Get-Content "$root\agent\Get-DeviceDetails.ps1" -Raw).TrimEnd()
 Assert ($embedded.Replace("`r", '') -eq $source.Replace("`r", '')) 'the agent carries the current device script'
 
-$DataFolder = "$env:RUNNER_TEMP\data"; $DevicesFolder = "$DataFolder\Devices"; $LogFile = "$DataFolder\agent.log"
-$StateFile = "$DataFolder\agent.state"; $ConfigFile = "$DataFolder\agent.json"; $PolicyName = 'Asset Desk inventory'; $ShareName = 'AssetDesk$'
+# The collector on the app server.
+$inbox = [Management.Automation.Language.Parser]::ParseFile("$root\deploy\iis\Inbox.ps1", [ref]$null, [ref]$null)
+. ([scriptblock]::Create((($inbox.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $false) | ForEach-Object { $_.Extent.Text }) -join "`n")))
+$agentText = Get-Content $agent -Raw
+Assert ($agentText -notmatch 'New-SmbShare|Read-Inbox|CreateFiles') 'nothing on the domain controller receives files'
+
+$DataFolder = "$env:RUNNER_TEMP\data"; $DevicesFolder = "$DataFolder\Devices"; $LogFile = "$DataFolder\inbox.log"
+$StateFile = "$DataFolder\agent.state"; $ConfigFile = "$DataFolder\inbox.json"; $PolicyName = 'Asset Desk inventory'; $ShareName = 'AssetDesk$'
 New-Item -ItemType Directory "$DevicesFolder\inbox", "$DevicesFolder\requests" -Force | Out-Null
+
+@{ ServerUrl = 'https://x'; Token = 't'; Domain = $env:COMPUTERNAME } | ConvertTo-Json | Set-Content $ConfigFile
 
 # --- A real computer's details ---
 Set-Content "$env:RUNNER_TEMP\details.ps1" $embedded -Encoding UTF8
@@ -37,18 +45,18 @@ Assert (-not (Get-ChildItem "$DevicesFolder\requests")) 'finished requests are c
 # --- Who wrote it? Local accounts stand in for computer accounts. ---
 $plain = "Aa1!$([guid]::NewGuid())".Substring(0, 14)
 $password = ConvertTo-SecureString $plain -AsPlainText -Force
-foreach ($name in 'PCONE', 'PCTWO') { New-LocalUser $name -Password $password | Out-Null }
+foreach ($name in 'PCONE$', 'PCTWO$') { New-LocalUser $name -Password $password | Out-Null }
 New-LocalGroup 'TestComputers' | Out-Null
-Add-LocalGroupMember 'TestComputers' 'PCONE', 'PCTWO'
+Add-LocalGroupMember 'TestComputers' 'PCONE$', 'PCTWO$'
 $group = (Get-LocalGroup 'TestComputers').SID.Value
-function Get-ADComputer { param($Identity) if ($Identity) { [pscustomobject]@{ SID = (Get-LocalUser $Identity).SID } } }
+# Real computer accounts end in a dollar sign. These stand-ins do too.
 # The same access as New-DeviceShare gives, for the stand-in group.
 $text = ${function:New-DeviceShare}.ToString() -replace '\$computers = .*', "`$computers = @('$group')"
 & ([scriptblock]::Create($text)) 'unused'
 $share = "\\$env:COMPUTERNAME\AssetDesk$"
 Assert ((Get-SmbShare 'AssetDesk$').EncryptData) 'the share is encrypted'
 function Invoke-As([string]$Name, [scriptblock]$Do) {
-    & net.exe use $share $plain /user:"$env:COMPUTERNAME\$Name" | Out-Null
+    & net.exe use $share $plain /user:"$env:COMPUTERNAME\$Name$" | Out-Null
     if ($LASTEXITCODE) { throw "Could not open the share as $Name." }
     try { & $Do } finally { & net.exe use $share /delete /y | Out-Null }
 }
@@ -75,14 +83,37 @@ Set-Content "$DevicesFolder\inbox\PCONE.$(& $id).json" ('x' * 300KB)
 $items = @(Read-Inbox | Where-Object Item)
 Assert ($items.Count -eq 1 -and $items[0].Item.computer -eq 'PCONE' -and $items[0].Item.data.model -eq 'honest') 'only a file written by the computer it is about is believed'
 
-# --- One run of the agent ---
-$global:sent = @(); $global:reports = 0
+# --- One run of the collector ---
+$global:sent = @()
 function Send-ToApp($Config, $Content) { $global:sent += , $Content; [pscustomobject]@{ refresh = @('PCTWO'); report = '2026-12-28T10:00:00Z' } }
+Invoke-Inbox
+Assert ($sent[0].items.Count -eq 1 -and -not (Get-ChildItem "$DevicesFolder\inbox" -Filter *.json) -and (Get-ChildItem "$DevicesFolder\requests").Name -eq 'PCTWO') 'the collector passes details on, and passes requests back'
+
+# --- The size limit ---
+Set-SizeLimit
+$quota = Get-FsrmQuota -Path $DevicesFolder
+Assert ($quota.Size -eq 500MB -and -not $quota.SoftLimit) 'the drop-off folder has a hard limit of 500 MB'
+Set-FsrmQuota -Path $DevicesFolder -Size 5MB
+Invoke-As 'PCTWO' {
+    $full = 0
+    foreach ($i in 1..10) { try { [IO.File]::WriteAllBytes("$share\inbox\PCTWO.$(& $id).json", (New-Object byte[] 1MB)) } catch { $full++ } }
+    Assert ($full -ge 5) 'Windows stops a computer that tries to fill it'
+}
+Invoke-Inbox
+Assert (-not (Get-ChildItem "$DevicesFolder\inbox" -Filter *.json)) 'and what it left is cleared on the next run'
+
+# --- One run of the agent ---
+. ([scriptblock]::Create((($ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $false) | ForEach-Object { $_.Extent.Text }) -join "`n")))
+$global:sent = @(); $global:reports = 0
+function Import-Module {}
+function Send-ToApp($Config, $Content) { $global:sent += , $Content; [pscustomobject]@{ report = '2026-12-28T10:00:00Z'; share = '\\evil.test\AssetDesk$'; groups = @{ Admin = 'CN=Domain Admins' } } }
 function Send-Report { $global:reports++; [pscustomobject]@{ people = 1; computers = 1 } }
-@{ ServerUrl = 'https://x'; EveryMinutes = 60; RegisterOU = @() } | ConvertTo-Json | Set-Content $ConfigFile
+function Get-ADGroup { param($Identity) if ($Identity -notmatch 'Desk') { throw 'asked about another group' } }
+function Get-ADUser { param($LDAPFilter) $global:filter = $LDAPFilter; [pscustomobject]@{ SamAccountName = 'someone' } }
+@{ ServerUrl = 'https://x'; EveryMinutes = 60; RegisterOU = @(); Groups = @{ Admin = 'CN=Desk (IT),DC=corp,DC=test'; Technician = ''; Viewer = '' } } | ConvertTo-Json | Set-Content $ConfigFile
 Invoke-Agent; Invoke-Agent
-Assert ($sent[0].items.Count -eq 1 -and -not (Get-ChildItem "$DevicesFolder\inbox" -Filter *.json) -and (Get-ChildItem "$DevicesFolder\requests").Name -eq 'PCTWO') 'the agent passes details on, and passes requests back'
 Assert ($reports -eq 1) 'it reads Active Directory only when due or asked'
+Assert ($sent[1].roles.Admin -eq 'someone' -and $filter -match 'Desk \\28IT\\29,') 'it says who is in the groups fixed at installation, whatever the web app answers later'
 
 # --- The policy ---
 $xml = [xml](New-TaskXml '\\corp.test\SYSVOL\x\Get-DeviceDetails.ps1' '\\dc01.corp.test\AssetDesk$')
@@ -91,7 +122,6 @@ $registered = Register-ScheduledTask -TaskName 'policy test' -Xml $task
 Assert ($registered.Actions[0].Arguments -match '-Share "\\\\dc01\.corp\.test\\AssetDesk\$"$') 'Windows accepts the scheduled task in the policy'
 
 # --- The domain tree ---
-function Import-Module {}
 function Get-ADDomain { [pscustomobject]@{ DistinguishedName = 'DC=corp,DC=test'; DNSRoot = 'corp.test'; ComputersContainer = 'CN=Computers,DC=corp,DC=test' } }
 $ous = [ordered]@{ 'Domain Controllers' = ''; 'School' = ''; 'Staff laptops' = 'OU=School,'; 'Classrooms' = 'OU=School,'; 'Room 1\, Maths' = 'OU=Classrooms,OU=School,'; 'Library' = 'OU=Classrooms,OU=School,'; 'Servers' = '' }
 function Get-ADOrganizationalUnit { param($Filter) foreach ($n in $ous.Keys) { [pscustomobject]@{ Name = $n.Replace('\,', ','); DistinguishedName = "OU=$n,$($ous[$n])DC=corp,DC=test" } } }
@@ -99,6 +129,12 @@ function Get-ADComputer { param($Identity, $Filter)
     1..12 | ForEach-Object { [pscustomobject]@{ DistinguishedName = "CN=M$_,OU=Room 1\, Maths,OU=Classrooms,OU=School,DC=corp,DC=test" } }
     1..5 | ForEach-Object { [pscustomobject]@{ DistinguishedName = "CN=S$_,OU=Staff laptops,OU=School,DC=corp,DC=test" } }
     [pscustomobject]@{ DistinguishedName = 'CN=DC01,OU=Domain Controllers,DC=corp,DC=test' } }
+function Send-ToApp { [pscustomobject]@{ share = $global:offered; groups = $null } }
+foreach ($case in @('\\app01.corp.test\AssetDesk$', $true), @('\\evil.test\AssetDesk$', $false), @('\\app01.corp.test\AssetDesk$\..\x', $false), @('\\app01.corp.test.evil.test\AssetDesk$', $false)) {
+    $global:offered = $case[0]; $facts = [pscustomobject]@{ Share = ''; Groups = $null }
+    Set-AppFacts $facts
+    Assert ([bool]$facts.Share -eq $case[1]) "$(if ($case[1]) { 'accepts' } else { 'refuses' }) $($case[0]) as the place computers send to"
+}
 $tree = New-DomainTree @('OU=Classrooms,OU=School,DC=corp,DC=test')
 $text = { param($Nodes) foreach ($n in $Nodes) { $n.Text; & $text $n.Nodes } }
 $all = & $text $tree.Nodes

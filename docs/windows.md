@@ -18,7 +18,10 @@ controllers already have, and outgoing HTTPS to this app.
 5. It offers to make a Group Policy for hardware details. See below.
 
 It checks for work every two minutes and reads Active Directory every hour, as NETWORK
-SERVICE, not as an administrator. Its log is `C:\ProgramData\AssetDesk\agent.log`.
+SERVICE, not as an administrator. Its log is `C:\ProgramData\AssetDesk\agent.log`. If people
+sign in with AD, it also says who is in the app's three groups, so that someone removed from
+one loses access within a few minutes. If you change which groups the app uses, install the
+agent again.
 
 To send only some people, add `-UserOU 'OU=Staff,DC=school,DC=local'`. Send no more than
 you need: pupils' names are personal data.
@@ -35,8 +38,9 @@ installed programs.
 
 - The script is in the policy's folder in SYSVOL, where only domain administrators can
   change it. Its source is `agent/Get-DeviceDetails.ps1`.
-- Computers hand details in to the encrypted share `AssetDesk$` on the domain controller.
-  Each can add a file but not see, change or delete another's. Windows records which
+- Computers hand details in to the encrypted share `AssetDesk$` on the **app server**, never
+  on a domain controller. The Asset Desk installer sets it up there. It holds at most 500 MB,
+  so no computer can fill the server's disk. Each computer can add a file but not see, change or delete another's. Windows records which
   computer wrote each file, and the agent ignores a file about any other computer.
 - **Refresh** in the app leaves a note there. Computers look every five minutes.
 
@@ -44,7 +48,12 @@ To change which OUs hand in details, on the domain controller:
 `.\AssetDeskAgent.ps1 -ChooseOUs`
 
 To stop, delete the policy in Group Policy Management. A computer whose details do not
-arrive: run `gpupdate /force` on it, then look for the task *Asset Desk inventory*.
+arrive: run `gpupdate /force` on it, then look for the task *Asset Desk inventory*. On the app
+server, look in `C:\ProgramData\AssetDeskInbox\inbox.log`, and check that computers can reach
+it on port 445.
+
+The cloud version on Vercel has no server for computers to send to, so it has no hardware
+details.
 
 ## Remote control
 

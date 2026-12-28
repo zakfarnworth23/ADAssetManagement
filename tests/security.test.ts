@@ -114,11 +114,12 @@ async function waitFor(port: number) {
 function startApp(port: number, settings: Record<string, string>) {
   const child = fork(join(import.meta.dirname, iis ? '../release/dist-iis/server/entry.mjs' : 'server.ts'), {
     cwd: folder, silent: true,
-    env: { PATH: process.env.PATH, PORT: String(port), HOST: '127.0.0.1', NODE_EXTRA_CA_CERTS: certFile, PUBLIC_URL: APP, DATABASE_URL: databaseUrl, ...settings },
+    env: { PATH: process.env.PATH, PORT: String(port), HOST: '127.0.0.1', NODE_EXTRA_CA_CERTS: certFile, UPDATE_CHECK: 'off', PUBLIC_URL: APP, DATABASE_URL: databaseUrl, ...settings },
   });
   children.push(child);
   return waitFor(port);
 }
+const inbox = 'I'.repeat(43);
 const entra = { ENTRA_TENANT_ID: TENANT, ENTRA_CLIENT_ID: CLIENT, ENTRA_CLIENT_SECRET: 'secret', ENTRA_AUTHORITY: IDP };
 
 const vercel = {
@@ -128,7 +129,7 @@ const vercel = {
 
 before(async () => {
   await new Promise<void>((resolve) => idp.listen(4872, resolve));
-  await startApp(4871, { ...entra, REMOTE_CONTROL_HOST: 'remote.school.example' });
+  await startApp(4871, { ...entra, REMOTE_CONTROL_HOST: 'remote.school.example', INBOX_TOKEN: inbox, INVENTORY_SHARE: '\\\\app.school.example\\AssetDesk$' });
   await Promise.all([
     startApp(4873, { ...entra, ENTRA_CLIENT_SECRET: '', LOCAL_PASSWORD: 'a-long-password' }),
     startApp(4874, { PUBLIC_URL: 'http://assets.school.example', LOCAL_PASSWORD: 'a-long-password' }),
@@ -153,7 +154,22 @@ after(async () => {
   }
 });
 
-const pages = ['/', '/assets', '/assets/new', '/assets/IT-00001', '/assets/IT-00001/edit', '/labels?tag=IT-00001', '/export.csv', '/agent', '/audit', '/scan?code=x'];
+const pages = ['/', '/assets', '/assets/new', '/assets/IT-00001', '/assets/IT-00001/edit', '/labels?tag=IT-00001', '/export.csv', '/agent', '/audit', '/updates', '/scan?code=x'];
+
+test('nobody can use the app until an Admin accepts the terms', async () => {
+  const technician = await as('Technician');
+  for (const page of ['/', '/assets', '/export.csv']) assert.equal((await technician.get(page)).location, '/terms', page);
+  assert.equal((await technician.get('/api/people?q=te')).status, 403);
+  assert.equal((await technician.post('/assets/new', 'name=x&category=Other')).status, 403);
+  assert.match((await technician.get('/terms')).body, /You are responsible for your installation/);
+  assert.equal((await technician.post('/terms', 'agree=yes')).status, 403);
+  const admin = await as('Admin');
+  assert.equal((await admin.post('/terms', '')).location, '/terms');
+  assert.equal((await admin.get('/')).location, '/terms');
+  assert.equal((await admin.post('/terms', 'agree=yes')).location, '/');
+  assert.equal((await technician.get('/')).status, 200);
+  assert.match((await admin.get('/audit')).body, /Accepted the terms of use/);
+});
 
 test('nothing opens without signing in', async () => {
   const stranger = new Browser();
@@ -189,7 +205,7 @@ test('a forged session cookie is refused', async () => {
 test('each role can do only its own work', async () => {
   const viewer = await as('Viewer');
   assert.equal((await viewer.get('/assets')).status, 200);
-  for (const page of ['/assets/new', '/export.csv', '/labels?tag=x', '/api/people?q=te', '/agent', '/audit', '/%61udit']) assert.equal((await viewer.get(page)).status, 403, page);
+  for (const page of ['/assets/new', '/export.csv', '/labels?tag=x', '/api/people?q=te', '/agent', '/audit', '/updates', '/%61udit']) assert.equal((await viewer.get(page)).status, 403, page);
   for (const page of ['/assets/new', '/assets/IT-00001', '/api/remote', '/agent', '/audit']) assert.equal((await viewer.post(page)).status, 403, page);
   const technician = await as('Technician');
   assert.equal((await technician.get('/assets/new')).status, 200);
@@ -443,11 +459,16 @@ test('chosen OUs, hardware details and refreshing', async () => {
   const tag = String((await db.execute("SELECT tag FROM assets WHERE hostname = 'AUTO-1'"))[0].tag);
   assert.equal((await (await as('Viewer')).post('/refresh', `tag=${tag}`)).status, 403);
   assert.equal((await technician.post('/refresh', `tag=${tag}`)).status, 303);
-  assert.deepEqual((await send({ items: [] })).refresh, ['AUTO-1']);
+  assert.deepEqual((await send({ items: [] }, inbox)).refresh, ['AUTO-1']);
   assert.equal((await send({ items: [] }, 'wrong')).status, 401);
+  assert.equal((await send(everything, inbox)).status, 422, 'the collector on the app server cannot report people');
+  assert.equal((await send({ items: [] })).status, 422, 'the agent cannot send hardware details');
+  const poll = await send({ poll: true, roles: { Admin: [], Technician: [], Viewer: [] } });
+  assert.deepEqual([poll.share, poll.groups], ['\\\\app.school.example\\AssetDesk$', null]);
+  assert.equal((await admin.get('/')).status, 200, 'with Entra ID, the agent has no say over who is signed in');
   const evil = '<script>alert(1)</script>';
   const data = { manufacturer: 'Dell Inc.', model: `Latitude ${evil}`, serial: 'To be filled by O.E.M.', form: 'Laptop', battery: { health: 88 }, os: { name: 'x'.repeat(5000), started: evil }, volumes: Array(999).fill({ letter: 'C:', bytes: 100, free: 40 }), password: 'secret', __proto__: { bad: 1 } };
-  const after = await send({ items: [{ computer: 'auto-1', data }, { computer: 'NOT-REAL', data }, null, 5] });
+  const after = await send({ items: [{ computer: 'auto-1', data }, { computer: 'NOT-REAL', data }, null, 5] }, inbox);
   assert.deepEqual([after.status, after.refresh], [200, []]);
   const saved = JSON.parse(String((await db.execute("SELECT i.data FROM inventory i JOIN computers c ON c.id = i.computer_id WHERE c.name = 'AUTO-1'"))[0].data));
   assert.ok(!('password' in saved) && saved.os.name.length === 200 && saved.volumes.length === 32, 'only known fields, at a sensible size');
@@ -458,13 +479,12 @@ test('chosen OUs, hardware details and refreshing', async () => {
 
   // What a person typed is never replaced.
   await technician.post(`/assets/${tag}/edit`, new URLSearchParams({ name: 'Mine', category: 'Laptop', hostname: 'AUTO-1', model: 'My words' }).toString());
-  await send({ items: [{ computer: 'AUTO-1', data: { ...data, model: 'Other' } }] });
+  await send({ items: [{ computer: 'AUTO-1', data: { ...data, model: 'Other' } }] }, inbox);
   assert.equal((await db.execute("SELECT model FROM assets WHERE hostname = 'AUTO-1'"))[0].model, 'My words');
 
   assert.equal((await technician.post('/refresh')).location, '/?refreshing=1');
-  const all = await send({ items: [] });
-  assert.equal(all.refresh.length, 3);
-  assert.ok(all.report);
+  assert.equal((await send({ items: [] }, inbox)).refresh.length, 3);
+  assert.ok((await send({ poll: true })).report);
 });
 
 test('labels carry a short ID that finds the asset, at any label size', async () => {

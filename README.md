@@ -35,6 +35,6 @@ You need Node 22.
     npm run build:iis && npm run test:iis
     pwsh tests/agent.test.ps1
 
-## Licence
+## Licence and terms
 
-[MIT](LICENSE)
+[MIT](LICENSE). Whoever installs it is responsible for it: see the [terms of use](TERMS.md).
