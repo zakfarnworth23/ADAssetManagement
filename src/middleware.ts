@@ -12,6 +12,7 @@ const access: Record<string, [view: Role | 'anyone' | 'nobody', submit: Role | '
   '/login': ['anyone', 'anyone'],
   '/auth/start': ['anyone', 'nobody'],
   '/auth/callback': ['anyone', 'nobody'],
+  '/agent.ps1': ['anyone', 'nobody'], // The agent's installer. It holds no secrets.
   '/api/report': ['nobody', 'anyone'], // The agent. It proves itself with its own token.
   '/terms': ['Viewer', 'Admin'],
   '/logout': ['nobody', 'Viewer'],

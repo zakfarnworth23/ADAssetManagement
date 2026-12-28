@@ -155,6 +155,13 @@ $log = 'C:\ProgramData\AssetDesk\agent.log'
 for ($i = 0; $i -lt 60 -and -not (Test-Path $log); $i++) { Start-Sleep -Seconds 1 }
 # The token is made up. This answer shows that it ran, read its settings and reached the web app.
 Assert ((Test-Path $log) -and (Get-Content $log -Raw) -match 'Failed: .*token is not valid') 'the scheduled agent runs, and logs what went wrong'
+# Updating it with the one-line command. It must ask nothing.
+$global:answers = @{}
+$before = Get-Content 'C:\ProgramData\AssetDesk\agent.json' -Raw
+Set-Content 'C:\Program Files\AssetDesk\AssetDeskAgent.ps1' '# an old version'
+(Get-Page '/agent.ps1').Body | Invoke-Expression
+Assert ((Get-FileHash 'C:\Program Files\AssetDesk\AssetDeskAgent.ps1').Hash -eq (Get-FileHash "$root\public\downloads\AssetDeskAgent.ps1").Hash) 'the agent updates itself with one command'
+Assert ((Get-Content 'C:\ProgramData\AssetDesk\agent.json' -Raw) -eq $before -and (Get-ScheduledTask 'Asset Desk Agent')) 'and keeps its token and OUs'
 $readers = (Get-Acl 'C:\ProgramData\AssetDesk\agent.json').Access.IdentityReference.Value | Sort-Object -Unique
 Assert (-not ($readers | Where-Object { $_ -notin 'NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators', 'NT AUTHORITY\NETWORK SERVICE' })) 'nobody else can read the agent token'
 & "$root\public\downloads\AssetDeskAgent.ps1" -Uninstall

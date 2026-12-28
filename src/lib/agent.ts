@@ -163,8 +163,7 @@ export async function saveReport(report: Row) {
       args: [ou, guid],
     })),
     putSetting('agent_ous', JSON.stringify(ous)),
-    // The first choice is made while installing the agent. After that, the Agent page decides.
-    { sql: 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING', args: ['register_ous', JSON.stringify(names(report.register, 500))] },
+    ...(Array.isArray(report.register) ? await chosenOnServer(names(report.register, 500)) : []),
     putSetting('agent_domain', domain),
     putSetting('agent_status', JSON.stringify(status)),
   ]);
@@ -176,6 +175,19 @@ const names = (value: unknown, most: number) =>
   Array.isArray(value) ? value.slice(0, most).flatMap((v) => text(v, 1000) ?? []) : [];
 
 // --- Which OUs go in the register ---------------------------------------------
+
+/**
+ * OUs can be ticked in two places: the window on the domain controller, and the Agent page. The
+ * newest choice wins, so use what the agent says only when it has changed since its last report.
+ */
+async function chosenOnServer(register: string[]): Promise<Statement[]> {
+  const now = JSON.stringify(register);
+  const [before, chosen] = await Promise.all([getSetting('agent_register'), list('register_ous')]);
+  if (now === before) return [];
+  // Its first report is sent before anyone has ticked anything, and says nothing about a choice.
+  const use = before === undefined ? register.length > 0 && !chosen.length : true;
+  return [putSetting('agent_register', now), ...(use ? [putSetting('register_ous', now)] : [])];
+}
 
 /** "OU=Library,OU=School,DC=x" is inside "OU=School,DC=x". */
 const inside = (place: string, ou: string) => {

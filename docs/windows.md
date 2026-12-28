@@ -8,14 +8,19 @@ It needs Windows PowerShell and the ActiveDirectory module, which most domain
 controllers already have, and outgoing HTTPS to this app.
 
 1. In the app, open **Agent** and choose **New token**.
-2. Copy `AssetDeskAgent.ps1` to the server, read it, and run as administrator:
+2. On the domain controller, in PowerShell as administrator:
 
-       .\AssetDeskAgent.ps1 -Install -ServerUrl https://assets.school.local
+       irm https://assets.school.local/agent.ps1 | iex
 
+   If it can't trust the site, download `AssetDeskAgent.ps1` instead and run it with
+   `-Install -ServerUrl https://assets.school.local`.
 3. If it does not know the site's certificate, it shows the fingerprint and asks.
 4. A window shows your domain as a tree. Tick the OUs whose computers belong in the
-   register. You can change this later on the **Agent** page.
+   register. You can change this later here or on the **Agent** page: the
+   newest choice counts.
 5. It offers to make a Group Policy for hardware details. See below.
+
+Run the same command to update it. It keeps the token and OUs, and asks nothing.
 
 It checks for work every two minutes and reads Active Directory every hour, as NETWORK
 SERVICE, not as an administrator. Its log is `C:\ProgramData\AssetDesk\agent.log`. If people

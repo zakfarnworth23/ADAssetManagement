@@ -28,6 +28,11 @@ $config = '{"ServerUrl":"https://x","Token":"t","UserOU":[],"ComputerOU":[],"Eve
 $report = Get-Report $config
 Assert ($report.users.Count -eq 2 -and $report.computers.Count -eq 1) 'reads the whole domain by default'
 Assert ($report.computers[0].ou -eq 'OU=Room 1\, Maths,DC=school,DC=example' -and $report.ous -contains $report.computers[0].ou) 'knows which OU each computer is in'
+foreach ($case in @($null, 'null'), @(@(), '[]'), @(@('OU=A'), '["OU=A"]')) {
+    $config | Add-Member RegisterOU $case[0] -Force
+    $sent = Get-Report $config | ConvertTo-Json -Depth 8 -Compress
+    Assert ($sent.Contains("`"register`":$($case[1])")) "chosen OUs are sent as $($case[1])"
+}
 $config.UserOU = @('OU=Staff', 'OU=Staff')
 $json = Get-Report $config | ConvertTo-Json -Depth 4 -Compress
 Assert (($json | ConvertFrom-Json).users.Count -eq 1) 'reads only the chosen OUs, without repeats, and one user is still a list'

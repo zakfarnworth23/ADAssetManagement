@@ -15,6 +15,7 @@
   outgoing connections. The web app can ask it for one thing: to read Active Directory again
   now. No computer sends anything to a domain controller.
 
+  Update it, keeping the token and OUs:  .\AssetDeskAgent.ps1 -Update
   Choose the OUs again with:  .\AssetDeskAgent.ps1 -ChooseOUs
   Remove it with:             .\AssetDeskAgent.ps1 -Uninstall
 .PARAMETER UserOU
@@ -29,12 +30,13 @@ param(
     [Parameter(ParameterSetName = 'Install')][string[]]$UserOU = @(),
     [Parameter(ParameterSetName = 'Install')][string[]]$ComputerOU = @(),
     [Parameter(ParameterSetName = 'Install')][ValidateRange(5, 1440)][int]$EveryMinutes = 60,
+    [Parameter(ParameterSetName = 'Update', Mandatory)][switch]$Update,
     [Parameter(ParameterSetName = 'ChooseOUs', Mandatory)][switch]$ChooseOUs,
     [Parameter(ParameterSetName = 'Uninstall', Mandatory)][switch]$Uninstall
 )
 
 $ErrorActionPreference = 'Stop'
-$Version = '1.1.0'
+$Version = '1.1.1'
 $TaskName = 'Asset Desk Agent'
 $ProgramFolder = Join-Path $env:ProgramFiles 'AssetDesk'
 $DataFolder = Join-Path $env:ProgramData 'AssetDesk'
@@ -214,7 +216,8 @@ function Get-Report($Config) {
         computers = @($computers)
         # For the tree on the Agent page.
         ous       = @($domain.DistinguishedName; $domain.ComputersContainer; Get-ADOrganizationalUnit -Filter * | ForEach-Object { $_.DistinguishedName }) | Where-Object { $_ }
-        register  = @($Config.RegisterOU | Where-Object { $_ })
+        # Nothing at all until someone has chosen, so an early report can't undo a choice made elsewhere.
+        register  = if ($null -ne $Config.RegisterOU) { , @($Config.RegisterOU | Where-Object { $_ }) }
         policy    = @($Config.PolicyOU | Where-Object { $_ })
     }
 }
@@ -433,7 +436,7 @@ function Publish-Policy([string[]]$OUs, [string[]]$Before, [string]$Share) {
 }
 
 function Set-RegisterOUs($Config) {
-    $before = @($Config.RegisterOU)
+    $before = @($Config.RegisterOU | Where-Object { $_ })
     $Config.RegisterOU = @(Select-OUs $before)
     if (-not $Config.RegisterOU) { Write-Host 'No OUs are ticked, so computers are listed on the Agent page but not added to the register.'; return }
     $Config.RegisterOU | ForEach-Object { Write-Host "  $_" }
@@ -498,7 +501,7 @@ function Install-Agent {
         Token        = $token
         UserOU       = @($UserOU)
         ComputerOU   = @($ComputerOU)
-        RegisterOU   = @()
+        RegisterOU   = $null
         PolicyOU     = @()
         Share        = ''
         Groups       = $null
@@ -511,7 +514,8 @@ function Install-Agent {
     New-Item -ItemType Directory -Path $ProgramFolder, $DataFolder -Force | Out-Null
     if (Test-Path $ConfigFile) {
         $old = Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
-        $config.RegisterOU = @($old.RegisterOU | Where-Object { $_ }); $config.PolicyOU = @($old.PolicyOU | Where-Object { $_ })
+        if ($null -ne $old.RegisterOU) { $config.RegisterOU = @($old.RegisterOU | Where-Object { $_ }) }
+        $config.PolicyOU = @($old.PolicyOU | Where-Object { $_ })
     }
     if (Test-Path $StateFile) { Remove-Item $StateFile -Force }
     Set-FolderAccess $DataFolder @(Get-OwnRules)
@@ -523,6 +527,12 @@ function Install-Agent {
     Save-Config $config
     Set-RegisterOUs $config
     Save-Config $config
+    Register-Agent
+    Write-Host "Installed. It checks Active Directory every $EveryMinutes minutes. Log: $LogFile"
+}
+
+# Puts this version of the script in place, and has Windows run it.
+function Register-Agent {
     $script = Join-Path $ProgramFolder 'AssetDeskAgent.ps1'
     if ($PSCommandPath -ne $script) { Copy-Item $PSCommandPath $script -Force }
 
@@ -533,7 +543,19 @@ function Install-Agent {
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
     Start-ScheduledTask -TaskName $TaskName
-    Write-Host "Installed. It checks Active Directory every $EveryMinutes minutes. Log: $LogFile"
+}
+
+# A newer version over an older one. The token, OUs and addresses stay as they are.
+function Update-Agent {
+    Assert-Administrator
+    if (-not (Test-Path $ConfigFile)) { throw 'The agent is not installed here. Run this script with -Install.' }
+    $config = Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (Test-Path $StateFile) { Remove-Item $StateFile -Force }
+    Register-Agent
+    $policy = @($config.PolicyOU | Where-Object { $_ })
+    # The policy carries the script that computers run, so renew that too.
+    if ($policy -and $config.Share) { Publish-Policy $policy $policy $config.Share }
+    Write-Host "The agent is now version $Version. It reports again within two minutes."
 }
 
 function Uninstall-Agent {
@@ -546,6 +568,7 @@ function Uninstall-Agent {
 }
 
 if ($Install) { Install-Agent; return }
+if ($Update) { Update-Agent; return }
 if ($Uninstall) { Uninstall-Agent; return }
 
 if (-not (Test-Path $ConfigFile)) { throw 'The agent is not installed. Run this script with -Install.' }

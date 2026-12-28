@@ -2,6 +2,7 @@
 import Layout from '../layouts/Layout.astro';
 import { agentStatus } from '../lib/agent.ts';
 import { showDate } from '../lib/assets.ts';
+import { publicUrl } from '../lib/env.ts';
 import { AGENT_VERSION, installedVersion, isNewer, REPOSITORY, updates, updatesOff } from '../lib/updates.ts';
 
 if (Astro.request.method === 'POST') {
@@ -30,7 +31,7 @@ const checked = state && new Date(state.at).toLocaleString('en-GB', { dateStyle:
     {agent && <div><dt>Agent on {agent.host}</dt><dd>{agent.version}{agentOld && ` (${AGENT_VERSION} is ready)`}</dd></div>}
     {checked && <div><dt>Last checked</dt><dd>{checked}</dd></div>}
   </dl>
-  {agentOld && <p class="note">Your agent is older than this app. Download it again from the <a href="/agent">Agent</a> page and install it over the old one. It keeps your OUs.</p>}
+  {agentOld && <p class="note">Your agent is older than this app. On the domain controller, in PowerShell as administrator, run: <b>irm {publicUrl().origin}/agent.ps1 | iex</b> It keeps your token and OUs.</p>}
   {newest?.download && (
     <section class="panel ink">
       <h2>{update ? `Install ${update.version}` : 'Install or repair'}</h2>

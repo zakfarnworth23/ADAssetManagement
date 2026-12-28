@@ -41,12 +41,11 @@ const [agent, hasToken, computers, places] = await Promise.all([agentStatus(), h
       </section>
     </section>
     <section class="panel ink">
-      <h2>Install on a domain controller</h2>
-      <ol>
-        <li>Download the agent script and read it.</li>
-        <li>Run it as administrator:<code>.\AssetDeskAgent.ps1 -Install -ServerUrl {publicUrl().origin}</code></li>
-        <li>Paste the token when asked.</li>
-      </ol>
+      <h2>{agent ? 'Update the agent' : 'Install on a domain controller'}</h2>
+      <p>In PowerShell as administrator, on the domain controller:</p>
+      <code>irm {publicUrl().origin}/agent.ps1 | iex</code>
+      {agent ? <p>It keeps your token and OUs, so it asks nothing. To set it up from the start, make a new token and run the downloaded script with -Install.</p> : <p>Choose <b>New token</b> first, and paste it when asked.</p>}
+      <p class="muted">If that server says it can't trust this site, download the agent and run <b>.\AssetDeskAgent.ps1 -Install -ServerUrl {publicUrl().origin}</b>. It shows the certificate's fingerprint and asks.</p>
       {token && <div role="status"><b>New token. Copy it now, because it is not shown again:</b><code>{token}</code></div>}
       <div class="row">
         <a class="button yellow" href="/downloads/AssetDeskAgent.ps1" download>Download agent</a>

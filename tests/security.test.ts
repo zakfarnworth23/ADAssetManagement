@@ -438,11 +438,12 @@ test('chosen OUs, hardware details and refreshing', async () => {
   const everything = { host: 'DC01', domain: 'school.example', version: '1.1', minutes: 60, ous, register: [ous[2]], policy: [ous[1]], users: [{ guid: guid(), username: 'b.oneil', enabled: true }], computers };
   const registered = async () => (await db.execute("SELECT hostname, category FROM assets WHERE hostname LIKE 'AUTO-%' OR hostname LIKE 'OTHER-%' ORDER BY hostname")).map((r) => `${r.hostname} ${r.category}`);
 
-  assert.equal((await send(everything)).status, 200);
-  const first = (await db.execute("SELECT value FROM settings WHERE key = 'register_ous'"))[0].value;
-  await db.execute(`UPDATE settings SET value = '${JSON.stringify([ous[2]])}' WHERE key = 'register_ous'`);
-  assert.equal(first, '[]', 'a choice already made is not replaced by the agent');
+  const chosen = async () => JSON.parse(String((await db.execute("SELECT value FROM settings WHERE key = 'register_ous'"))[0]?.value ?? '[]'));
+  // Installing the agent sends one report before anyone has ticked an OU, and one after.
+  assert.equal((await send({ ...everything, register: [] })).status, 200);
+  assert.deepEqual([await chosen(), await registered()], [[], []]);
   await send(everything);
+  assert.deepEqual(await chosen(), [ous[2]], 'OUs ticked on the domain controller show on the Agent page');
   assert.deepEqual(await registered(), ['AUTO-1 Computer']);
 
   const page = (await admin.get('/agent')).body;
@@ -454,7 +455,12 @@ test('chosen OUs, hardware details and refreshing', async () => {
   assert.equal((await db.execute("SELECT value FROM settings WHERE key = 'register_ous'"))[0].value, JSON.stringify([ous[1]]));
   assert.deepEqual(await registered(), ['AUTO-1 Computer', 'AUTO-2 Server']);
   await send(everything);
-  assert.equal((await registered()).length, 2, 'nothing is added twice');
+  assert.deepEqual([await chosen(), (await registered()).length], [[ous[1]], 2], 'the agent does not undo a newer choice on the page, or add anything twice');
+  await send({ ...everything, register: null });
+  assert.deepEqual(await chosen(), [ous[1]], 'reinstalling the agent changes nothing until someone ticks');
+  await send({ ...everything, register: [ous[1], ous[3]] });
+  assert.deepEqual([await chosen(), (await registered()).length], [[ous[1], ous[3]], 3], 'ticking others on the domain controller later counts too');
+  assert.match((await new Browser().get('/agent.ps1')).body, /http:\/\/localhost:4871\/downloads\/AssetDeskAgent\.ps1/);
 
   const tag = String((await db.execute("SELECT tag FROM assets WHERE hostname = 'AUTO-1'"))[0].tag);
   assert.equal((await (await as('Viewer')).post('/refresh', `tag=${tag}`)).status, 403);
