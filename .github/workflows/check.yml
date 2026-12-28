@@ -47,3 +47,5 @@ jobs:
         shell: powershell
       - run: .\tests\windows.ps1
         shell: powershell
+      # The release build runs this on Windows too, so find out here first.
+      - run: npm run test:iis

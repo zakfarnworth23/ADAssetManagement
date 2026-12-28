@@ -144,7 +144,13 @@ after(async () => {
   for (const child of children) child.kill();
   idp.close();
   await pool?.end();
-  rmSync(folder, { recursive: true });
+  sqlite?.close();
+  try {
+    rmSync(folder, { recursive: true, maxRetries: 10, retryDelay: 200 });
+  } catch (error) {
+    // Windows can keep a file open for a moment. A leftover temporary folder is not a failed test.
+    console.warn('Could not delete', folder, error);
+  }
 });
 
 const pages = ['/', '/assets', '/assets/new', '/assets/IT-00001', '/assets/IT-00001/edit', '/labels?tag=IT-00001', '/export.csv', '/agent', '/audit', '/scan?code=x'];
