@@ -172,3 +172,9 @@ footer { max-width: 1240px; margin: 0 auto; padding: 0 clamp(16px, 3vw, 24px) 28
 
 .panel.ink .muted { overflow-wrap: anywhere; }
 article h3 { margin: 0 0 6px; font-size: 20px; }
+
+.version { display: flex; flex-direction: column; gap: 6px; padding: 14px 18px; border-radius: 8px; }
+.version b { font-size: 20px; font-weight: 700; }
+.version.good { background: #dff1e4; color: #0d4a22; }
+.version.bad { background: #f7dcda; color: #7c1610; }
+.version.bad code { margin-block: 4px; }

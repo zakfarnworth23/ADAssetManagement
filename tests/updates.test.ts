@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { AGENT_VERSION, isNewer, readReleases, REPOSITORY } from '../src/lib/updates.ts';
+import { AGENT_VERSION, agentState, isNewer, readReleases, REPOSITORY } from '../src/lib/updates.ts';
 
 test('versions are compared as numbers', () => {
   assert.ok(isNewer('1.10.0', '1.9.9') && isNewer('2.0.0', '1.99.99') && !isNewer('1.1.0', '1.1.0') && !isNewer('1.0.9', '1.1.0'));
@@ -24,4 +24,8 @@ test("only sensible releases, and downloads from the project's own page, are sho
 
 test('the app knows which agent it carries', () => {
   assert.match(readFileSync(new URL('../public/downloads/AssetDeskAgent.ps1', import.meta.url), 'utf8'), new RegExp(`\\$Version = '${AGENT_VERSION}'`));
+});
+
+test('the Agent page can tell whether the agent is the latest', () => {
+  assert.deepEqual(['1.0.0', AGENT_VERSION, '99.0.0', 'test', ''].map(agentState), ['old', 'current', 'newer', 'unknown', 'unknown']);
 });

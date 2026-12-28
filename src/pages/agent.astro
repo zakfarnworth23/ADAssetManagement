@@ -4,6 +4,7 @@ import PlaceList from '../components/PlaceList.astro';
 import { agentStatus, chooseOUs, createAgentToken, domainTree, hasAgentToken, listComputers } from '../lib/agent.ts';
 import { showDate } from '../lib/assets.ts';
 import { publicUrl } from '../lib/env.ts';
+import { AGENT_VERSION, agentState, knownUpdate } from '../lib/updates.ts';
 
 // The new token is shown once, in this answer only. It is never stored.
 let token = '';
@@ -19,12 +20,28 @@ if (Astro.request.method === 'POST') {
 const q = Astro.url.searchParams.get('q')?.trim().slice(0, 100) ?? '';
 const unregistered = Astro.url.searchParams.get('show') === 'unregistered';
 const added = Astro.url.searchParams.get('added');
+const appUpdate = knownUpdate();
 const [agent, hasToken, computers, places] = await Promise.all([agentStatus(), hasAgentToken(), listComputers(q, unregistered), domainTree()]);
+const state = agent && agentState(agent.version);
 ---
 <Layout title="Active Directory agent" section="Agent">
   <div class="columns">
     <section class="stack">
       <h1>{!agent ? 'Connect Active Directory' : agent.late ? `${agent.host} has stopped reporting` : `${agent.host} is reporting`}</h1>
+      {state === 'current' && (
+        <div class="version good"><b>Up to date</b><span>The agent is version {agent!.version}, the latest for this app.{appUpdate && <> Asset Desk {appUpdate.version} is out, and may bring a newer agent. <a href="/updates">See updates</a></>}</span></div>
+      )}
+      {(state === 'old' || state === 'unknown') && (
+        <div class="version bad">
+          <b>Update needed</b>
+          <span>The agent is version {agent!.version}. The latest is {AGENT_VERSION}. On {agent!.host}, in PowerShell as administrator, run:</span>
+          <code>irm {publicUrl().origin}/agent.ps1 | iex</code>
+          <span>It keeps your token and OUs. This changes to “Up to date” a few minutes later.</span>
+        </div>
+      )}
+      {state === 'newer' && (
+        <div class="version bad"><b>This app is behind</b><span>The agent is version {agent!.version}, newer than the {AGENT_VERSION} this app expects. <a href="/updates">Update Asset Desk</a> on the app server.</span></div>
+      )}
       <p>The agent only reads Active Directory and only sends data out. This app can ask it for one thing: to read it again now.</p>
       {agent && <dl>
         <div><dt>Last report</dt><dd>{new Date(agent.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London' })}</dd></div>

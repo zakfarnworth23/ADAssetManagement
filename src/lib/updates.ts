@@ -29,6 +29,13 @@ export function isNewer(a: string, b: string) {
   return false;
 }
 
+/** How the agent on the domain controller compares with the one this app carries. */
+export function agentState(version: string): 'current' | 'old' | 'newer' | 'unknown' {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) return 'unknown';
+  if (version === AGENT_VERSION) return 'current';
+  return isNewer(AGENT_VERSION, version) ? 'old' : 'newer';
+}
+
 /** Keep only what looks right from GitHub's answer, so nothing else can reach the page. */
 export function readReleases(answer: unknown): Release[] {
   if (!Array.isArray(answer)) return [];

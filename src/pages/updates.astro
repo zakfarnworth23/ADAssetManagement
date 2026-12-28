@@ -28,7 +28,7 @@ const checked = state && new Date(state.at).toLocaleString('en-GB', { dateStyle:
   <dl>
     <div><dt>Installed</dt><dd>{known ? installed : 'Not from a release'}</dd></div>
     {newest && <div><dt>Newest</dt><dd>{newest.version}, {showDate(newest.date)}</dd></div>}
-    {agent && <div><dt>Agent on {agent.host}</dt><dd>{agent.version}{agentOld && ` (${AGENT_VERSION} is ready)`}</dd></div>}
+    {agent && <div><dt>Agent on {agent.host}</dt><dd>{agent.version}, {agentOld ? `out of date (latest is ${AGENT_VERSION})` : 'up to date'}</dd></div>}
     {checked && <div><dt>Last checked</dt><dd>{checked}</dd></div>}
   </dl>
   {agentOld && <p class="note">Your agent is older than this app. On the domain controller, in PowerShell as administrator, run: <b>irm {publicUrl().origin}/agent.ps1 | iex</b> It keeps your token and OUs.</p>}
