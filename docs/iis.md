@@ -1,47 +1,50 @@
 # Hosting on your own Windows server with IIS
 
 This is the main way to run Asset Desk. The database is a file on your server, so asset
-and people records stay on site. Sign-in
-still uses Entra ID, so the server needs outgoing HTTPS to `login.microsoftonline.com`.
+and people records stay on site.
 
 **Do not install it on a domain controller.** Use a member server. The agent goes on
 the domain controller and reports to this site.
 
-## Before you start
+## Install or update
 
-- Windows Server with IIS, including the *Management Scripts and Tools* feature
-- [Node.js 22](https://nodejs.org), 64-bit, installed for all users
-- Microsoft's [HttpPlatformHandler](https://www.iis.net/downloads/microsoft/httpplatformhandler) 1.2 or later
-- A DNS name for the site, and a certificate for it in the computer's *Personal*
-  store. One from your internal certificate authority is fine, if your PCs and the
-  domain controller trust it.
-- An Entra ID app, as in [deploy.md](deploy.md) step 1, with this site's address in
-  the redirect URIs. The address does not have to be reachable from the internet.
+In PowerShell, as administrator, using the address of the install guide:
 
-## Install
+    irm https://<guide address>/install.ps1 | iex
 
-In an elevated PowerShell window, in the project folder:
+It downloads the latest release, checks it against the SHA-256 that GitHub recorded,
+turns on IIS, and asks a few questions. Run it again to update: settings and data are
+kept. Releases include Node.js, so updating the app updates that too.
 
-    .\deploy\iis\Install-Site.ps1 -HostName assets.school.local -CertificateThumbprint <thumbprint>
+To install from the source code instead, install Node.js 22, run `npm ci` and
+`npm run build:iis`, then `.\release\Setup.ps1`.
 
-To fill in sign-in at the same time, add `-EntraTenantId`, `-EntraClientId` and
-`-OrganisationName`. It asks for the client secret. Otherwise, edit `C:\inetpub\AssetDesk\.env`:
+## How people sign in
 
-- `ORG_NAME` and `ASSET_PREFIX`
-- `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID` and `ENTRA_CLIENT_SECRET` (remove the `#`)
-- leave `DATABASE_URL=file:data/assets.db` as it is
+`SIGN_IN` in `C:\inetpub\AssetDesk\.env` chooses one way. The other is off.
 
-and restart it with `Restart-WebAppPool AssetDesk`.
+**`ad`: Active Directory username and password.** The app connects over LDAPS as the
+person signing in, so no domain password is stored. The roles come from three AD groups.
+There is no MFA, so keep the site on your own network or VPN. After four wrong passwords
+in 15 minutes the app stops asking the domain controller, so strangers can't use it to
+lock accounts. Set your domain's lockout limit above four.
 
-If a page says "not set up yet", look in `C:\inetpub\AssetDesk\logs`.
+**`entra`: Microsoft Entra ID**, with your MFA and Conditional Access rules. To change to
+it, run `guide/downloads/New-EntraApp.ps1`, put the three `ENTRA_` values in `.env`, set
+`SIGN_IN=entra`, and run `Restart-WebAppPool AssetDesk`. The server needs outgoing HTTPS
+to `login.microsoftonline.com`.
+
+If a page says "not set up yet", it lists what is missing. Logs are in
+`C:\inetpub\AssetDesk\logs`.
 
 ## Look after it
 
-- **Update:** get the new code and run the same install command. Settings and data are kept.
 - **Back up:** stop the application pool, copy the whole `data` folder, start it again.
   Keep the copies as safe as the original.
-- **Protect:** use BitLocker on the drive, install Windows, Node.js and app updates,
-  and allow only the networks that need it through the firewall. Port 443 is enough.
+- **Protect:** use BitLocker on the drive, install Windows and app updates, and allow only
+  the networks that need it through the firewall. Port 443 is enough.
+- **Remove:** delete the `AssetDesk` website and application pool in IIS Manager, then
+  `C:\inetpub\AssetDesk`. That folder holds your data.
 
 ## Another web server
 

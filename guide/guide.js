@@ -2,9 +2,6 @@ const KEY = 'asset-desk-guide';
 const fields = {
   address: { example: 'assets.school.org', valid: /^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)+$/, error: 'Type the app’s address, such as assets.school.org' },
   domain: { example: 'school.local', valid: /^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)+$/, error: 'Type your Active Directory domain, such as school.local' },
-  thumbprint: { example: '<thumbprint>', valid: /^[0-9a-f]{40}$/ },
-  tenant: { example: '<tenant ID>', valid: /^[0-9a-f-]{36}$/ },
-  client: { example: '<client ID>', valid: /^[0-9a-f-]{36}$/ },
 };
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
@@ -24,7 +21,7 @@ const save = () => {
 const clean = (name, text) => {
   const value = text.trim().toLowerCase();
   if (name === 'address') return value.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-  return name === 'thumbprint' ? value.replace(/[^0-9a-f]/g, '') : value;
+  return value;
 };
 // Only a value of the right shape goes into a command or a link.
 const value = (name) => {
@@ -35,7 +32,11 @@ const value = (name) => {
 const steps = () => $$('[data-step]').filter((s) => !s.dataset.path || s.dataset.path === state.path);
 
 function fill() {
-  for (const el of $$('[data-fill]')) el.textContent = value(el.dataset.fill) || fields[el.dataset.fill].example;
+  for (const el of $$('[data-fill]')) {
+    const name = el.dataset.fill;
+    // The installer is beside this page, wherever the guide is hosted.
+    el.textContent = name === 'installer' ? new URL('install.ps1', location.href).href : value(name) || fields[name].example;
+  }
   for (const el of $$('[data-app]')) {
     if (value('address')) el.href = `https://${value('address')}${el.dataset.app}`;
     else el.removeAttribute('href');
@@ -47,6 +48,7 @@ function show(focus) {
   const current = list.find((s) => `#${s.id}` === location.hash);
   $('#start').hidden = Boolean(current);
   $('#guide').hidden = !current;
+  fill();
   if (!current) return;
   for (const s of $$('[data-step]')) s.hidden = s !== current;
   for (const el of $$('main [data-step] [data-path]')) el.hidden = el.dataset.path !== state.path;
@@ -61,7 +63,6 @@ function show(focus) {
     item.append(button);
     return item;
   }));
-  fill();
   const chosen = $('#steps [aria-current]');
   $('#steps').scrollLeft = chosen.offsetLeft - $('#steps').offsetLeft - 16;
   if (focus) {
@@ -146,7 +147,6 @@ if (/^[\w.-]+\/[\w.-]+$/.test(repository)) {
     products: JSON.stringify([{ type: 'integration', integrationSlug: 'supabase', productSlug: 'supabase', protocol: 'storage' }]),
   });
   $('[data-deploy]').href = `https://vercel.com/new/clone?${query}`;
-  $('[data-zip]').href = `${source}/archive/refs/heads/prod.zip`;
 } else {
   for (const el of $$('[data-no-repository]')) el.hidden = false;
 }

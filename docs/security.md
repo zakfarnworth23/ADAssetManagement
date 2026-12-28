@@ -2,8 +2,9 @@
 
 ## What the app enforces
 
-- **One way in.** Entra ID with PKCE, state, nonce and signature checks, for one
-  tenant. Password sign-in exists only on localhost and cannot be turned on in Vercel.
+- **One way in at a time.** On Vercel it is always Entra ID. On your own server it is Entra ID
+  or Active Directory over LDAPS, limited to three AD groups. Entra ID uses PKCE, state, nonce and signature checks, for one
+  tenant. The development password works only on localhost, never on a real site.
 - **Closed by default.** `src/middleware.ts` lists every page and the role it needs.
   A page that is not listed cannot be opened.
 - **Refuses to run unsafely.** No HTTPS, half-set Entra ID or an unencrypted
@@ -26,6 +27,8 @@
 
 ## What it cannot do for you
 
+- Active Directory sign-in has no MFA. Keep that version on your own network or VPN, or use
+  Entra ID.
 - Removing someone's role takes effect at their next sign-in, up to eight hours
   later. To cut them off now, use **Audit log > Sign everyone out**.
 - Anyone with the Supabase, Vercel or GitHub accounts, or admin rights on an IIS server, controls the app and can alter
