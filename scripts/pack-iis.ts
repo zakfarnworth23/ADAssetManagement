@@ -17,6 +17,12 @@ for (const file of fileList) copy(file);
 copy('dist-iis');
 // The database engine is a separate package for each system, chosen while it runs.
 for (const name of readdirSync(join(root, 'node_modules/@libsql'))) copy(`node_modules/@libsql/${name}`);
+// Each package's licence asks to travel with it.
+const packages = new Set([...fileList].map((file) => file.match(/^node_modules\/(@[^/]+\/)?[^/]+/)?.[0]).filter((name) => name !== undefined));
+for (const folder of packages) {
+  for (const name of readdirSync(join(root, folder))) if (/^(licen[cs]e|notice|copying)/i.test(name)) copy(`${folder}/${name}`);
+}
+copy('LICENSE');
 for (const name of ['Setup.ps1', 'Install-Site.ps1', 'web.config']) copy(`deploy/iis/${name}`, name);
 copy('.env.example');
 if (process.platform === 'win32') {
