@@ -44,6 +44,9 @@ if ($env:TEST_SERVER) {
     Assert ($message -like '*token is not valid*') 'a refused report says why'
 }
 
+[void](Get-Functions (Get-Content (Join-Path $PSScriptRoot '../deploy/iis/Install-Site.ps1') -Raw))
+Write-Host 'ok - the IIS installer parses'
+
 $installer = Get-Content "$scripts/Install-RemoteControl.ps1" -Raw
 [void](Get-Functions $installer)
 $handler = [regex]::Match($installer, "(?s)\`$HandlerScript = @'\r?\n(.*?)\r?\n'@").Groups[1].Value.Replace('__DOMAIN__', 'school.example')

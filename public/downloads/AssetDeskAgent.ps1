@@ -5,7 +5,7 @@
 .DESCRIPTION
   Install it once on a domain controller, from an elevated PowerShell window:
 
-    .\AssetDeskAgent.ps1 -Install -ServerUrl https://assetmanagement.prod.farnworth.org.uk
+    .\AssetDeskAgent.ps1 -Install -ServerUrl https://assets.school.local
 
   It asks for the token from the Agent page, then runs as a scheduled task under
   the low-privilege NETWORK SERVICE account. It only reads Active Directory and

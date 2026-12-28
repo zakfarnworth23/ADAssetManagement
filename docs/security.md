@@ -24,11 +24,11 @@
 
 - Removing someone's role takes effect at their next sign-in, up to eight hours
   later. To cut them off now, use **Audit log > Sign everyone out**.
-- Anyone with the Turso, Vercel or GitHub accounts controls the app and can alter
+- Anyone with the Turso, Vercel or GitHub accounts, or admin rights on an IIS server, controls the app and can alter
   its data, audit log included. Use MFA and few owners.
 - The audit log records that remote control was *requested*. Windows event logs show
   what happened next.
-- Names of staff and pupils are stored with Vercel and Turso. Do a data protection
+- Names of staff and pupils are stored with Vercel and Turso, or on your server if you use IIS. Do a data protection
   impact assessment and check their agreements first.
 - Back up the database, and update packages (`npm outdated`, `npm audit`) regularly.
 - Have it independently tested before relying on it for real data.

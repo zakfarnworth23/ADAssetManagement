@@ -16,4 +16,6 @@ jobs:
       - run: npm run check
       - run: npm run build
       - run: npm test
+      - run: npm run build:iis
+      - run: npm run test:iis
       - run: pwsh tests/agent.test.ps1

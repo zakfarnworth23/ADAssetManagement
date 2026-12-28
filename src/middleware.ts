@@ -1,6 +1,6 @@
 import { defineMiddleware } from 'astro:middleware';
 import { authority, can, currentUser, type Role } from './lib/auth.ts';
-import { configProblems, publicUrl, usesEntra } from './lib/env.ts';
+import { configProblems, env, publicUrl, usesEntra } from './lib/env.ts';
 
 /**
  * Every page and who may use it: [to view, to submit].
@@ -27,6 +27,18 @@ const access: Record<string, [view: Role | 'anyone' | 'nobody', submit: Role | '
   '/audit': ['Admin', 'Admin'],
 };
 
+/**
+ * The visitor's address, for the audit log. Behind IIS every connection comes from this
+ * computer, and IIS adds the real address to the end of X-Forwarded-For. Anything
+ * before that was written by the visitor, so it can't be believed.
+ */
+function visitorAddress(direct: string | undefined, forwarded: string | null) {
+  const local = direct && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(direct);
+  const last = forwarded?.split(',').at(-1)?.trim();
+  if (env('BEHIND_PROXY') !== 'yes' || !local || !last) return direct ?? null;
+  return last.replace(/^(\d+\.\d+\.\d+\.\d+):\d+$/, '$1').replace(/^\[(.+)\](:\d+)?$/, '$1').slice(0, 45);
+}
+
 const plain = (status: number, message: string) =>
   new Response(message, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
 
@@ -44,6 +56,7 @@ function protect(response: Response) {
   ];
   // The development server needs inline scripts and styles to reload pages.
   if (!import.meta.env.DEV) response.headers.set('Content-Security-Policy', policy.join('; '));
+  if (publicUrl().protocol === 'https:') response.headers.set('Strict-Transport-Security', 'max-age=63072000');
   response.headers.set('Cache-Control', 'no-store');
   response.headers.set('X-Content-Type-Options', 'nosniff');
   response.headers.set('X-Frame-Options', 'DENY');
@@ -78,7 +91,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
     return protect(plain(403, 'That request came from another website.'));
   }
 
-  context.locals.ip = context.clientAddress ?? null;
+  context.locals.ip = visitorAddress(context.clientAddress, request.headers.get('x-forwarded-for'));
   if (needed !== 'anyone') {
     const user = await currentUser(cookies, context.locals.ip);
     if (!user) {

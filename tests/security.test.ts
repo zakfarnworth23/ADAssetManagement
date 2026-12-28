@@ -1,4 +1,5 @@
-// Run `npm run build` first. These tests attack the finished build, using a stand-in for Entra ID.
+// Attacks a finished build, using a stand-in for Entra ID. `npm test` checks the Vercel build,
+// after `npm run build`. `npm run test:iis` checks the IIS build, after `npm run build:iis`.
 import assert from 'node:assert/strict';
 import { execFileSync, fork, type ChildProcess } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
@@ -15,6 +16,7 @@ const TENANT = randomUUID();
 const CLIENT = randomUUID();
 const APP = 'http://localhost:4871';
 const IDP = 'https://localhost:4872';
+const iis = process.env.TEST_BUILD === 'iis';
 const folder = mkdtempSync(join(tmpdir(), 'asset-desk-'));
 const databaseUrl = `file:${join(folder, 'test.db')}`;
 const children: ChildProcess[] = [];
@@ -86,16 +88,25 @@ const as = async (role: string) => {
   return browser;
 };
 
+async function waitFor(port: number) {
+  for (let tries = 0; tries < 100; tries++) {
+    try {
+      await new Browser(port).get('/favicon.svg');
+      return;
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  throw new Error(`Nothing started on port ${port}.`);
+}
+
 function startApp(port: number, settings: Record<string, string>) {
-  const child = fork(join(import.meta.dirname, 'server.ts'), {
+  const child = fork(join(import.meta.dirname, iis ? '../dist-iis/server/entry.mjs' : 'server.ts'), {
     cwd: folder, silent: true,
-    env: { PATH: process.env.PATH, PORT: String(port), NODE_EXTRA_CA_CERTS: certFile, PUBLIC_URL: APP, DATABASE_URL: databaseUrl, ...settings },
+    env: { PATH: process.env.PATH, PORT: String(port), HOST: '127.0.0.1', NODE_EXTRA_CA_CERTS: certFile, PUBLIC_URL: APP, DATABASE_URL: databaseUrl, ...settings },
   });
   children.push(child);
-  return new Promise<void>((resolve, reject) => {
-    child.once('message', () => resolve());
-    child.once('exit', () => reject(new Error('The app did not start.')));
-  });
+  return waitFor(port);
 }
 const entra = { ENTRA_TENANT_ID: TENANT, ENTRA_CLIENT_ID: CLIENT, ENTRA_CLIENT_SECRET: 'secret', ENTRA_AUTHORITY: IDP };
 
@@ -292,6 +303,22 @@ test('assets, remote control, hostile text and the audit log', async () => {
   for (const entry of ['Requested remote control of PC-01', 'Exported 1 assets', 'Created a new agent token', 'has no role']) assert.ok(log.includes(entry), entry);
   await assert.rejects(db.execute('DELETE FROM audit'), /cannot be changed/);
   await assert.rejects(db.execute("UPDATE audit SET actor = 'x'"), /cannot be changed/);
+});
+
+test('the audit log records an address the visitor cannot choose', async () => {
+  const db = createClient({ url: databaseUrl });
+  const signInFrom = async (port: number) => {
+    const browser = new Browser(port);
+    const start = new URL((await browser.get('/auth/start')).location);
+    challenge = start.searchParams.get('code_challenge')!;
+    claims = { nonce: start.searchParams.get('nonce'), name: 'Address', roles: ['Viewer'] };
+    await browser.get(`/auth/callback?code=abc&state=${start.searchParams.get('state')}`, { 'X-Forwarded-For': '6.6.6.6, 10.0.0.9:51234' });
+    return (await db.execute("SELECT ip FROM audit WHERE actor = 'Address' ORDER BY id DESC LIMIT 1")).rows[0].ip;
+  };
+  assert.match(String(await signInFrom(4871)), /127\.0\.0\.1/);
+  if (!iis) return; // Vercel sets this header itself.
+  await startApp(4877, { ...entra, BEHIND_PROXY: 'yes' });
+  assert.equal(await signInFrom(4877), '10.0.0.9');
 });
 
 test('an unsafe setup refuses every page', async () => {

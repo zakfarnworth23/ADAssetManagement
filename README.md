@@ -1,8 +1,8 @@
-# Asset Desk
+# AD Asset Management (Asset Desk)
 
 IT asset register for a school: assets, who has them, printable labels, Active
-Directory people and computers, and one-click remote control. Built with Astro,
-hosted on Vercel, with a Turso (SQLite) database.
+Directory people and computers, and one-click remote control. Built with Astro.
+Host it on Vercel with a Turso database, or on your own Windows server with IIS.
 
 | Branch | Address |
 |---|---|
@@ -12,6 +12,7 @@ hosted on Vercel, with a Turso (SQLite) database.
 Work on `stage`. When it is right, merge `stage` into `prod`.
 
 - [docs/deploy.md](docs/deploy.md): Entra ID, Turso and Vercel
+- [docs/iis.md](docs/iis.md): hosting on your own Windows server instead
 - [docs/windows.md](docs/windows.md): the domain controller agent and remote control
 - [docs/security.md](docs/security.md): how it is protected, and what is still up to you
 
@@ -27,4 +28,5 @@ You need Node 22.
 ## Test it
 
     npm run check && npm run build && npm test
+    npm run build:iis && npm run test:iis
     pwsh tests/agent.test.ps1
