@@ -2,7 +2,10 @@
 
 IT asset register for a school: assets, who has them, printable labels, Active
 Directory people and computers, and one-click remote control. Built with Astro.
-Host it on Vercel with a Supabase database, or on your own Windows server with IIS.
+Host it on your own Windows server with IIS, where all its records stay on site, or
+in the cloud on Vercel with a Supabase database.
+
+Cloud addresses:
 
 | Branch | Address |
 |---|---|
@@ -11,9 +14,9 @@ Host it on Vercel with a Supabase database, or on your own Windows server with I
 
 Work on `stage`. When it is right, merge `stage` into `prod`.
 
+- **[docs/iis.md](docs/iis.md): hosting on your own Windows server. Start here.**
 - [docs/guide.md](docs/guide.md): the guided install website, for other organisations
-- [docs/deploy.md](docs/deploy.md): Entra ID, Supabase and Vercel
-- [docs/iis.md](docs/iis.md): hosting on your own Windows server instead
+- [docs/deploy.md](docs/deploy.md): the cloud version, and setting up Entra ID
 - [docs/windows.md](docs/windows.md): the domain controller agent and remote control
 - [docs/security.md](docs/security.md): how it is protected, and what is still up to you
 

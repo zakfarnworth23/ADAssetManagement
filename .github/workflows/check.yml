@@ -28,3 +28,14 @@ jobs:
       - run: npm run build:iis
       - run: npm run test:iis
       - run: pwsh tests/agent.test.ps1
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      # Windows PowerShell 5.1, which is what servers have.
+      - run: .\tests\agent.test.ps1
+        shell: powershell
+      - run: .\tests\windows.ps1
+        shell: powershell

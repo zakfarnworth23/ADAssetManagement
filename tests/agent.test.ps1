@@ -16,7 +16,7 @@ function Get-ADDomain { [pscustomobject]@{ DNSRoot = 'school.example' } }
 $one = [guid]::NewGuid(); $two = [guid]::NewGuid()
 function Get-ADUser {
     param($Filter, $Properties, $SearchBase)
-    [pscustomobject]@{ ObjectGUID = $one; SamAccountName = 'b.oneil'; DisplayName = "Bronwen O’Neil"; EmailAddress = $null; Department = 'Maths'; Title = $null; Enabled = $true }
+    [pscustomobject]@{ ObjectGUID = $one; SamAccountName = 'b.oneil'; DisplayName = "Bronwen O$([char]0x2019)Neil"; EmailAddress = $null; Department = 'Maths'; Title = $null; Enabled = $true }
     if ($SearchBase -ne 'OU=Staff') { [pscustomobject]@{ ObjectGUID = $two; SamAccountName = 'left'; DisplayName = $null; EmailAddress = $null; Department = $null; Title = $null; Enabled = $false } }
 }
 function Get-ADComputer {

@@ -1,7 +1,7 @@
 # Hosting on your own Windows server with IIS
 
-Use this in place of Vercel. The app and its security rules are the same, and the
-database is a file on your server, so asset and people records stay on site. Sign-in
+This is the main way to run Asset Desk. The database is a file on your server, so asset
+and people records stay on site. Sign-in
 still uses Entra ID, so the server needs outgoing HTTPS to `login.microsoftonline.com`.
 
 **Do not install it on a domain controller.** Use a member server. The agent goes on

@@ -1,0 +1,126 @@
+# Installs everything on a real, disposable Windows Server and checks it. GitHub runs this.
+# Do NOT run it on a computer you care about: it installs IIS and changes the hosts file.
+$ErrorActionPreference = 'Stop'
+if (-not $env:GITHUB_ACTIONS) { throw 'This changes the computer it runs on. It is only for GitHub Actions.' }
+function Assert($Condition, $Name) { if (-not $Condition) { throw "FAILED: $Name" }; Write-Host "ok - $Name" }
+
+$root = Split-Path $PSScriptRoot
+$site = 'assets.school.test'
+$folder = 'C:\inetpub\AssetDesk'
+Write-Host "Windows PowerShell $($PSVersionTable.PSVersion), Node $(& "$env:ProgramFiles\nodejs\node.exe" --version)"
+
+# --- IIS ---
+Install-WindowsFeature Web-Server, Web-Mgmt-Console, Web-Scripting-Tools | Out-Null
+$msi = "$env:RUNNER_TEMP\httpplatformhandler.msi"
+Invoke-WebRequest 'https://go.microsoft.com/fwlink/?LinkId=690721' -OutFile $msi -UseBasicParsing
+$signature = Get-AuthenticodeSignature $msi
+Assert ($signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -match 'O=Microsoft Corporation') 'HttpPlatformHandler is signed by Microsoft'
+$setup = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/quiet', '/norestart' -Wait -PassThru
+Assert ($setup.ExitCode -in 0, 3010) "HttpPlatformHandler installs (code $($setup.ExitCode))"
+
+$certificate = New-SelfSignedCertificate -DnsName $site -CertStoreLocation Cert:\LocalMachine\My
+Export-Certificate -Cert $certificate -FilePath "$env:RUNNER_TEMP\site.cer" | Out-Null
+Import-Certificate -FilePath "$env:RUNNER_TEMP\site.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+Add-Content "$env:SystemRoot\System32\drivers\etc\hosts" "`r`n127.0.0.1 $site"
+
+# Stands in for the person at the keyboard. The secret has characters that are easy to get wrong.
+$answer = 'S3cret~$1.#_-x'
+function Read-Host { param($Prompt, [switch]$AsSecureString) if ($AsSecureString) { ConvertTo-SecureString $script:answer -AsPlainText -Force } else { '' } }
+
+$install = @{
+    HostName = $site; CertificateThumbprint = $certificate.Thumbprint; OrganisationName = 'Test School'
+    EntraTenantId = [guid]::NewGuid().ToString(); EntraClientId = [guid]::NewGuid().ToString()
+}
+& "$root\deploy\iis\Install-Site.ps1" @install
+
+function Get-Page([string]$Path, [string]$Cookie, [string]$Method = 'GET') {
+    $request = [Net.HttpWebRequest]::Create("https://$site$Path")
+    $request.AllowAutoRedirect = $false
+    $request.Method = $Method
+    $request.Timeout = 60000
+    if ($Method -ne 'GET') { $request.ContentLength = 0 }
+    if ($Cookie) { $request.Headers.Add('Cookie', $Cookie) }
+    try { $response = $request.GetResponse() }
+    catch [Net.WebException] { $response = $_.Exception.Response; if (-not $response) { throw } }
+    $body = (New-Object IO.StreamReader $response.GetResponseStream()).ReadToEnd()
+    $result = [pscustomobject]@{ Status = [int]$response.StatusCode; Location = $response.Headers['Location']; Headers = $response.Headers; Body = $body }
+    $response.Close()
+    $result
+}
+function Show-Logs {
+    Get-ChildItem "$folder\logs" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Tail 40 }
+    Get-WinEvent -LogName Application -MaxEvents 15 -ErrorAction SilentlyContinue | Where-Object LevelDisplayName -ne 'Information' | ForEach-Object { Write-Host $_.ProviderName $_.Message }
+}
+
+try {
+    $login = Get-Page '/login'
+    if ($login.Status -ne 200) { Write-Host $login.Status $login.Body }
+    Assert ($login.Status -eq 200 -and $login.Body -match 'Sign in with Microsoft') 'the site opens over HTTPS and offers only Microsoft sign-in'
+    Assert ($login.Headers['Content-Security-Policy'] -match "default-src 'none'" -and $login.Headers['Strict-Transport-Security']) 'security headers reach the browser'
+    Assert (-not $login.Headers['X-Powered-By']) 'the server does not say what it runs'
+    Assert ((Get-Page '/').Location -match '^/login') 'nothing opens without signing in'
+    Assert ((Get-Page '/login' -Method POST).Status -in 403, 405) 'password sign-in is off'
+    foreach ($path in '/.env', '/web.config', '/data/assets.db', '/package.json', '/logs/', '/dist-iis/server/entry.mjs', '/..%2f.env', '/%2eenv') {
+        $page = Get-Page $path
+        Assert ($page.Status -ne 200 -and $page.Body -notmatch 'ENTRA_|httpPlatform') "does not serve $path ($($page.Status))"
+    }
+    # A made-up session makes the app look in its database, as the website's own account.
+    Assert ((Get-Page '/' -Cookie '__Host-session=made-up').Status -eq 302) 'the app can use its database'
+    Assert (Test-Path "$folder\data\assets.db") 'the database is in the data folder'
+
+    $settings = Get-Content "$folder\.env" -Raw
+    Assert ($settings.Contains("ENTRA_CLIENT_SECRET='$answer'") -and $settings.Contains("PUBLIC_URL='https://$site'")) 'the settings are saved exactly'
+    $allowed = 'NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators', 'IIS APPPOOL\AssetDesk'
+    foreach ($file in "$folder\.env", "$folder\data\assets.db") {
+        $others = (Get-Acl $file).Access | Where-Object { $_.IdentityReference.Value -notin $allowed }
+        Assert (-not $others) "nobody else can open $(Split-Path $file -Leaf)"
+    }
+    $write = (Get-Acl "$folder\.env").Access | Where-Object { $_.IdentityReference.Value -eq 'IIS APPPOOL\AssetDesk' -and $_.FileSystemRights -match 'Write|Modify|FullControl' }
+    Assert (-not $write) 'the website cannot change its own settings'
+    $node = Get-NetTCPConnection -State Listen | Where-Object { (Get-Process -Id $_.OwningProcess).Name -eq 'node' }
+    Assert ($node -and -not ($node | Where-Object LocalAddress -ne '127.0.0.1')) 'the app can be reached only through IIS'
+
+    # Updating keeps the settings and the data.
+    $answer = 'must-not-be-asked'
+    & "$root\deploy\iis\Install-Site.ps1" @install
+    Assert ((Get-Page '/login').Status -eq 200) 'the site still opens after an update'
+    Assert ((Get-Content "$folder\.env" -Raw) -eq $settings) 'an update keeps the settings'
+}
+catch { Show-Logs; throw }
+
+# --- The agent, with stand-ins for Active Directory and the web app ---
+$answer = 'agent-token'
+function Get-Module { $true }
+function Import-Module {}
+function Get-ADDomain { [pscustomobject]@{ DNSRoot = 'school.test' } }
+function Get-ADUser { param($Filter, $Properties) [pscustomobject]@{ ObjectGUID = [guid]::NewGuid(); SamAccountName = 'a'; Enabled = $true } }
+function Get-ADComputer { param($Filter, $Properties) [pscustomobject]@{ ObjectGUID = [guid]::NewGuid(); Name = 'PC'; DNSHostName = 'pc.school.test'; Enabled = $true } }
+function Invoke-RestMethod { [pscustomobject]@{ people = 1; computers = 1 } }
+& "$root\public\downloads\AssetDeskAgent.ps1" -Install -ServerUrl "https://$site"
+Remove-Item Function:\Get-Module, Function:\Import-Module, Function:\Invoke-RestMethod
+
+$task = Get-ScheduledTask 'Asset Desk Agent'
+Assert ($task.Principal.UserId -match 'NETWORK SERVICE|S-1-5-20' -and $task.Principal.RunLevel -eq 'Limited') "the agent runs with few rights, as $($task.Principal.UserId)"
+$log = 'C:\ProgramData\AssetDesk\agent.log'
+for ($i = 0; $i -lt 30 -and -not (Test-Path $log); $i++) { Start-Sleep -Seconds 1 }
+# There is no domain here, so it can only fail. A log entry shows that it ran and could read its settings.
+Assert ((Test-Path $log) -and (Get-Content $log -Raw) -match 'Failed: .*ActiveDirectory') 'the scheduled agent runs, and logs what went wrong'
+$readers = (Get-Acl 'C:\ProgramData\AssetDesk\agent.json').Access.IdentityReference.Value | Sort-Object -Unique
+Assert (-not ($readers | Where-Object { $_ -notin 'NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators', 'NT AUTHORITY\NETWORK SERVICE' })) 'nobody else can read the agent token'
+& "$root\public\downloads\AssetDeskAgent.ps1" -Uninstall
+Assert (-not (Test-Path 'C:\ProgramData\AssetDesk\agent.json') -and -not (Get-ScheduledTask 'Asset Desk Agent' -ErrorAction SilentlyContinue)) 'the agent removes itself and its token'
+
+# --- The remote control helper ---
+$helper = "$root\public\downloads\Install-RemoteControl.ps1"
+& $helper -Domain school.test -MacHost
+$command = (Get-ItemProperty 'HKLM:\SOFTWARE\Classes\assetdesk-remote\shell\open\command').'(default)'
+Assert ($command -match 'Open-RemoteControl\.ps1" "%1"$') 'links open the helper'
+$app = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Terminal Server\TSAppAllowList\Applications\AssetDeskRemote'
+Assert ($app.CommandLineSetting -eq 2 -and $app.RequiredCommandLine -match 'Open-RemoteControl\.ps1"$') 'a Mac can open only the helper'
+$refused = '' | & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:ProgramFiles\AssetDeskRemote\Open-RemoteControl.ps1" 'assetdesk-remote://connect/pc.evil.test' 2>&1 | Out-String
+Assert ($refused -match 'is not in school\.test') 'the installed helper refuses another domain'
+$missing = '' | & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:ProgramFiles\AssetDeskRemote\Open-RemoteControl.ps1" 'assetdesk-remote://connect/pc.school.test' 2>&1 | Out-String
+Assert ($missing -match 'No live session was found') 'the installed helper explains when nobody is signed in'
+& $helper -Uninstall
+Assert (-not (Test-Path 'HKLM:\SOFTWARE\Classes\assetdesk-remote') -and -not (Test-Path "$env:ProgramFiles\AssetDeskRemote\Open-RemoteControl.ps1")) 'the helper removes itself'
+Write-Host 'Everything works on this Windows Server.'
