@@ -170,7 +170,7 @@ Write-Host "`nAsset Desk setup" -ForegroundColor Cyan
 Write-Host 'Asset Desk is free and comes with no warranty. Whoever installs it is responsible for it: for its'
 Write-Host 'security, its data and how it is used. The full terms are in TERMS.txt beside this script, and at'
 Write-Host 'https://github.com/zakfarnworth23/ADAssetManagement/blob/prod/TERMS.md'
-if ((Read-Host 'Type AGREE to accept them for your organisation') -ne 'AGREE') { Write-Host 'Nothing was installed.'; return }
+if ("$(Read-Host 'Type AGREE to accept them for your organisation')".Trim() -ne 'AGREE') { Write-Host 'Nothing was installed.'; return }
 $computer = Get-CimInstance Win32_ComputerSystem
 if ($computer.DomainRole -ge 4) { throw 'This is a domain controller. Run setup on another server. Only the agent goes on the domain controller.' }
 if ($computer.DomainRole -lt 2) { throw 'Setup needs Windows Server.' }

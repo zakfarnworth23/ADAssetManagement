@@ -16,7 +16,9 @@ $inbox = [Management.Automation.Language.Parser]::ParseFile("$root\deploy\iis\In
 $agentText = Get-Content $agent -Raw
 Assert ($agentText -notmatch 'New-SmbShare|Read-Inbox|CreateFiles') 'nothing on the domain controller receives files'
 
-$DataFolder = "$env:RUNNER_TEMP\data"; $DevicesFolder = "$DataFolder\Devices"; $LogFile = "$DataFolder\inbox.log"
+Get-Volume | Where-Object DriveLetter | ForEach-Object { Write-Host "Drive $($_.DriveLetter) is $($_.FileSystem)" }
+# On C:, where the installer puts it.
+$DataFolder = "$env:ProgramData\AssetDeskTest"; $DevicesFolder = "$DataFolder\Devices"; $LogFile = "$DataFolder\inbox.log"
 $StateFile = "$DataFolder\agent.state"; $ConfigFile = "$DataFolder\inbox.json"; $PolicyName = 'Asset Desk inventory'; $ShareName = 'AssetDesk$'
 New-Item -ItemType Directory "$DevicesFolder\inbox", "$DevicesFolder\requests" -Force | Out-Null
 
