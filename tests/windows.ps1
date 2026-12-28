@@ -135,6 +135,7 @@ $global:answers = @{ 'agent token' = 'A' * 43 }
 function Get-Module { $true }
 function Import-Module {}
 function Get-ADDomain { [pscustomobject]@{ DNSRoot = 'school.test' } }
+function Get-ADOrganizationalUnit { param($Filter) }
 function Get-ADUser { param($Filter, $Properties) [pscustomobject]@{ ObjectGUID = [guid]::NewGuid(); SamAccountName = 'a'; Enabled = $true } }
 function Get-ADComputer { param($Filter, $Properties) [pscustomobject]@{ ObjectGUID = [guid]::NewGuid(); Name = 'PC'; DNSHostName = 'pc.school.test'; Enabled = $true } }
 function Invoke-RestMethod { [pscustomobject]@{ people = 1; computers = 1 } }
