@@ -1,0 +1,35 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import AssetFields from '../../components/AssetFields.astro';
+import { createAssets, FormError } from '../../lib/assets.ts';
+import { assetPrefix } from '../../lib/env.ts';
+
+let form: FormData | undefined;
+let error = '';
+if (Astro.request.method === 'POST') {
+  form = await Astro.request.formData();
+  try {
+    const tags = await createAssets(form, Astro.locals.user);
+    if (tags.length === 1) return Astro.redirect(`/assets/${encodeURIComponent(tags[0])}`, 303);
+    return Astro.redirect(`/labels?${new URLSearchParams(tags.map((tag) => ['tag', tag]))}`, 303);
+  } catch (e) {
+    if (!(e instanceof FormError)) throw e;
+    error = e.message;
+  }
+}
+const computer = Astro.url.searchParams.get('computer') ?? '';
+const value = (key: string) =>
+  form ? String(form.get(key) ?? '') : key === 'name' || key === 'hostname' ? computer : '';
+---
+<Layout title="Add asset" section="Assets">
+  <h1>Add asset</h1>
+  {error && <p class="error" role="alert">{error}</p>}
+  <form method="post" class="stack">
+    <div class="grid">
+      <label class="field">Tag<input name="tag" maxlength="40" value={value('tag')} autocomplete="off" placeholder="Next free number" /><small>Leave blank to use the next {assetPrefix()} number.</small></label>
+      <label class="field">Quantity<input name="quantity" type="number" min="1" max="200" value={value('quantity') || '1'} /><small>Adds identical items, each with its own tag.</small></label>
+      <AssetFields value={value} />
+    </div>
+    <div class="row"><button class="button">Add asset</button><a class="button line" href="/assets">Cancel</a></div>
+  </form>
+</Layout>

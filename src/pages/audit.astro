@@ -1,0 +1,25 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { showTime } from '../lib/assets.ts';
+import { endAllSessions } from '../lib/auth.ts';
+import { all } from '../lib/db.ts';
+
+if (Astro.request.method === 'POST') {
+  await endAllSessions(Astro.locals.user);
+  return Astro.redirect('/login', 303);
+}
+const before = Math.floor(Number(Astro.url.searchParams.get('before'))) || Number.MAX_SAFE_INTEGER;
+const rows = await all<{ id: number; at: string; actor: string; detail: string; ip: string | null; tag: string | null }>(
+  `SELECT e.id, e.at, e.actor, e.detail, e.ip, a.tag FROM audit e LEFT JOIN assets a ON a.id = e.asset_id
+   WHERE e.id < ? ORDER BY e.id DESC LIMIT 100`,
+  [before],
+);
+---
+<Layout title="Audit log" section="Audit log">
+  <div class="row between"><h1>Audit log</h1><form method="post"><button class="button line">Sign everyone out</button></form></div>
+  <div class="scroll"><table>
+    <thead><tr><th>When</th><th>Who</th><th>What</th><th>Asset</th><th>IP address</th></tr></thead>
+    <tbody>{rows.map((r) => <tr><td>{showTime(r.at)}</td><td>{r.actor}</td><td>{r.detail}</td><td>{r.tag && <a class="plate" href={`/assets/${encodeURIComponent(r.tag)}`}>{r.tag}</a>}</td><td>{r.ip}</td></tr>)}</tbody>
+  </table></div>
+  {rows.length === 100 && <div><a class="button line" href={`?before=${rows.at(-1)!.id}`}>Older entries</a></div>}
+</Layout>

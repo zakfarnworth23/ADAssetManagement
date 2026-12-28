@@ -1,0 +1,69 @@
+// The number of selected assets, on the asset list.
+const selection = document.querySelector('[data-selection]');
+if (selection) {
+  const boxes = [...document.querySelectorAll('input[name="tag"]')];
+  const all = document.querySelector('[data-select-all]');
+  const update = () => {
+    const n = boxes.filter((box) => box.checked).length;
+    selection.querySelector('b').textContent = n ? `${n} selected` : 'Tick assets to print their labels';
+    selection.querySelector('button').disabled = !n;
+    all.checked = n > 0 && n === boxes.length;
+  };
+  all.addEventListener('change', () => {
+    for (const box of boxes) box.checked = all.checked;
+    update();
+  });
+  for (const box of boxes) box.addEventListener('change', update);
+  update();
+}
+
+document.querySelector('[data-print]')?.addEventListener('click', () => window.print());
+for (const field of document.querySelectorAll('[data-submit-on-change]')) {
+  field.addEventListener('change', () => field.form.requestSubmit());
+}
+
+// Suggest people while someone types a name.
+const person = document.querySelector('[data-people]');
+if (person) {
+  const list = document.getElementById(person.getAttribute('list'));
+  let timer;
+  person.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const typed = person.value;
+      const response = await fetch(`/api/people?q=${encodeURIComponent(typed)}`);
+      if (!response.ok || typed !== person.value) return;
+      list.replaceChildren(
+        ...(await response.json()).map(({ name, username, department }) => {
+          const option = document.createElement('option');
+          option.value = username ? `${name} (${username})` : name;
+          option.label = department ?? '';
+          return option;
+        }),
+      );
+    }, 200);
+  });
+}
+
+// Remote control: the server records the request, then this PC's helper opens the link.
+const remote = document.querySelector('[data-remote]');
+remote?.addEventListener('click', async () => {
+  const status = document.querySelector('[data-remote-status]');
+  remote.disabled = true;
+  try {
+    const response = await fetch('/api/remote', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ computer: remote.dataset.remote }),
+    });
+    if (response.status === 401) return location.reload();
+    const answer = await response.json();
+    if (!response.ok) throw new Error(answer.error);
+    status.textContent = 'Opening on your PC. If your browser asks, choose Open. If nothing happens, the helper is not installed on this PC.';
+    location.href = answer.link;
+  } catch (error) {
+    status.textContent = error.message || 'That did not work. Please try again.';
+  } finally {
+    remote.disabled = false;
+  }
+});

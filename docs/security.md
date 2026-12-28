@@ -1,0 +1,34 @@
+# Security
+
+## What the app enforces
+
+- **One way in.** Entra ID with PKCE, state, nonce and signature checks, for one
+  tenant. Password sign-in exists only on localhost and cannot be turned on in Vercel.
+- **Closed by default.** `src/middleware.ts` lists every page and the role it needs.
+  A page that is not listed cannot be opened.
+- **Refuses to run unsafely.** No HTTPS, half-set Entra ID or an unencrypted
+  database address means every page answers 503.
+- **Short sessions.** One hour idle, eight hours at most, held on the server so they
+  can be ended at once. Cookies are `__Host-`, HttpOnly and Secure.
+- **No cross-site use.** Form posts must come from this app's own address, and the
+  content security policy allows no inline or outside scripts.
+- **The domain controller takes no orders.** The agent only makes outgoing calls. Its
+  token can only deliver a report, and works for one domain.
+- **Remote control uses the technician's own Windows rights.** The app holds no
+  Windows password. The helper opens only computers in your domain.
+- **An audit log** the app cannot change or delete.
+
+`npm test` attacks the finished build to check these.
+
+## What it cannot do for you
+
+- Removing someone's role takes effect at their next sign-in, up to eight hours
+  later. To cut them off now, use **Audit log > Sign everyone out**.
+- Anyone with the Turso, Vercel or GitHub accounts controls the app and can alter
+  its data, audit log included. Use MFA and few owners.
+- The audit log records that remote control was *requested*. Windows event logs show
+  what happened next.
+- Names of staff and pupils are stored with Vercel and Turso. Do a data protection
+  impact assessment and check their agreements first.
+- Back up the database, and update packages (`npm outdated`, `npm audit`) regularly.
+- Have it independently tested before relying on it for real data.

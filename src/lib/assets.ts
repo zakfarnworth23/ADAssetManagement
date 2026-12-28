@@ -1,0 +1,344 @@
+import type { InStatement, InValue } from '@libsql/client';
+import { all, audit, one, write, type Actor } from './db.ts';
+import { assetPrefix } from './env.ts';
+
+export const categories = [
+  'Laptop', 'Desktop', 'Tablet', 'Monitor', 'Projector', 'Interactive display',
+  'Printer', 'Network', 'Phone', 'Camera', 'Peripheral', 'Other',
+];
+
+export const statuses = {
+  assigned: 'Assigned',
+  stock: 'In stock',
+  repair: 'In repair',
+  lost: 'Lost',
+  retired: 'Retired',
+} as const;
+export type Status = keyof typeof statuses;
+
+export interface Asset {
+  id: number;
+  tag: string;
+  name: string;
+  category: string;
+  manufacturer: string | null;
+  model: string | null;
+  serial: string | null;
+  hostname: string | null;
+  location: string | null;
+  supplier: string | null;
+  purchase_date: string | null;
+  cost: number | null;
+  warranty_until: string | null;
+  notes: string | null;
+  status: Status;
+  holder_id: number | null;
+  due_at: string | null;
+  holder: string | null;
+  holder_active: number | null;
+}
+
+export interface Person {
+  id: number;
+  guid: string | null;
+  username: string | null;
+  name: string;
+  email: string | null;
+  department: string | null;
+  title: string | null;
+  active: number;
+}
+
+/** A problem to show to the person using the form. */
+export class FormError extends Error {}
+
+const select = `SELECT a.*, p.name AS holder, p.active AS holder_active
+  FROM assets a LEFT JOIN people p ON p.id = a.holder_id`;
+
+const isoDate = (date: Date) => date.toLocaleDateString('sv-SE', { timeZone: 'Europe/London' });
+
+/** Today's date in the UK, as YYYY-MM-DD. The server's own clock is in UTC. */
+export const today = () => isoDate(new Date());
+
+const inDays = (days: number) => isoDate(new Date(Date.now() + days * 86_400_000));
+
+const like = (text: string) => `%${text.replace(/[\\%_]/g, '\\$&')}%`;
+
+export interface Filters {
+  q?: string;
+  status?: string;
+  category?: string;
+  show?: string;
+}
+
+function where(filters: Filters) {
+  const parts: string[] = [];
+  const args: InValue[] = [];
+  if (filters.q) {
+    const columns = ['a.tag', 'a.name', 'a.serial', 'a.hostname', 'a.manufacturer', 'a.model', 'a.location', 'p.name', 'p.username'];
+    parts.push(`(${columns.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(' OR ')})`);
+    args.push(...columns.map(() => like(filters.q!)));
+  }
+  if (filters.status) (parts.push('a.status = ?'), args.push(filters.status));
+  if (filters.category) (parts.push('a.category = ?'), args.push(filters.category));
+  if (filters.show === 'overdue') (parts.push('a.due_at < ?'), args.push(today()));
+  if (filters.show === 'leavers') parts.push('p.active = 0');
+  if (filters.show === 'warranty') {
+    parts.push("a.warranty_until BETWEEN ? AND ? AND a.status NOT IN ('retired','lost')");
+    args.push(today(), inDays(60));
+  }
+  return { sql: parts.length ? ` WHERE ${parts.join(' AND ')}` : '', args };
+}
+
+export async function listAssets(filters: Filters = {}, limit = -1, offset = 0) {
+  const { sql, args } = where(filters);
+  return all<Asset>(`${select}${sql} ORDER BY a.tag LIMIT ? OFFSET ?`, [...args, limit, offset]);
+}
+
+export async function countAssets(filters: Filters = {}) {
+  const { sql, args } = where(filters);
+  const row = await one<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM assets a LEFT JOIN people p ON p.id = a.holder_id${sql}`,
+    args,
+  );
+  return row!.n;
+}
+
+export const getAsset = (tag: string) => one<Asset>(`${select} WHERE a.tag = ?`, [tag]);
+
+export async function assetsByTag(tags: string[]) {
+  if (!tags.length) return [];
+  return all<Asset>(`${select} WHERE a.tag IN (SELECT value FROM json_each(?)) ORDER BY a.tag`, [
+    JSON.stringify(tags.map((t) => t.toUpperCase())),
+  ]);
+}
+
+/** Find what was scanned: a QR code address, an asset tag, or a serial number. */
+export async function findScanned(scanned: string) {
+  const text = scanned.trim();
+  let tag = text;
+  const path = text.match(/\/assets\/([^/?#]+)/)?.[1];
+  if (path) {
+    try {
+      tag = decodeURIComponent(path);
+    } catch {
+      return undefined;
+    }
+  }
+  const byTag = await getAsset(tag);
+  if (byTag) return byTag;
+  const bySerial = await all<Asset>(`${select} WHERE a.serial = ? COLLATE NOCASE LIMIT 2`, [text]);
+  return bySerial.length === 1 ? bySerial[0] : undefined;
+}
+
+const text = (form: FormData, key: string, max = 200) =>
+  String(form.get(key) ?? '').trim().slice(0, max) || null;
+
+const date = (form: FormData, key: string, label: string) => {
+  const value = text(form, key);
+  if (value && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value)))) {
+    throw new FormError(`${label} is not a valid date.`);
+  }
+  return value;
+};
+
+const columns = [
+  'name', 'category', 'manufacturer', 'model', 'serial', 'hostname', 'location',
+  'supplier', 'purchase_date', 'cost', 'warranty_until', 'notes',
+] as const;
+
+function readFields(form: FormData): Record<(typeof columns)[number], InValue> {
+  const name = text(form, 'name');
+  if (!name) throw new FormError('Enter a name for the asset.');
+  const category = text(form, 'category') ?? '';
+  if (!categories.includes(category)) throw new FormError('Choose a category.');
+  const cost = text(form, 'cost');
+  if (cost !== null && !(Number(cost) >= 0)) throw new FormError('Cost must be a number, such as 449.99.');
+  return {
+    name,
+    category,
+    manufacturer: text(form, 'manufacturer'),
+    model: text(form, 'model'),
+    serial: text(form, 'serial'),
+    hostname: text(form, 'hostname', 63)?.toUpperCase() ?? null,
+    location: text(form, 'location'),
+    supplier: text(form, 'supplier'),
+    purchase_date: date(form, 'purchase_date', 'Purchase date'),
+    cost: cost === null ? null : Number(cost),
+    warranty_until: date(form, 'warranty_until', 'Warranty end date'),
+    notes: text(form, 'notes', 5000),
+  };
+}
+
+async function nextNumber(prefix: string) {
+  const row = await one<{ n: number | null }>(
+    `SELECT MAX(CAST(SUBSTR(tag, ?) AS INTEGER)) AS n FROM assets
+     WHERE SUBSTR(tag, 1, ?) = ? COLLATE NOCASE AND SUBSTR(tag, ?) NOT GLOB '*[^0-9]*'`,
+    [prefix.length + 1, prefix.length, prefix, prefix.length + 1],
+  );
+  return (row?.n ?? 0) + 1;
+}
+
+const isDuplicate = (error: unknown, column: 'tag' | 'hostname') =>
+  String(error).includes(`UNIQUE constraint failed: assets.${column}`);
+const hostnameTaken = (name: InValue) => new FormError(`Another asset already has the computer name ${name}.`);
+
+/** Create one asset, or several identical ones with consecutive tags. Returns the tags. */
+export async function createAssets(form: FormData, actor: Actor): Promise<string[]> {
+  const fields = readFields(form);
+  const quantity = Number(text(form, 'quantity') ?? 1);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 200) {
+    throw new FormError('Quantity must be between 1 and 200.');
+  }
+  const ownTag = text(form, 'tag', 40)?.toUpperCase();
+  if (ownTag && !/^[A-Z0-9][A-Z0-9._-]*$/.test(ownTag)) {
+    throw new FormError('A tag can use letters, numbers, dots, dashes and underscores.');
+  }
+  if (ownTag && quantity > 1) throw new FormError('Leave the tag blank when adding more than one asset.');
+  if ((fields.serial || fields.hostname) && quantity > 1) {
+    throw new FormError('Leave the serial number and computer name blank when adding more than one asset, then add each one later.');
+  }
+
+  // Two people adding at once can pick the same number, so try again if that happens.
+  for (let attempt = 0; ; attempt++) {
+    const prefix = assetPrefix();
+    const first = ownTag ? 0 : await nextNumber(prefix);
+    const tags = ownTag
+      ? [ownTag]
+      : Array.from({ length: quantity }, (_, i) => prefix + String(first + i).padStart(5, '0'));
+    try {
+      await write(
+        tags.flatMap((tag): InStatement[] => [
+          {
+            sql: `INSERT INTO assets (tag, ${columns.join(', ')}) VALUES (?${', ?'.repeat(columns.length)})`,
+            args: [tag, ...columns.map((c) => fields[c])],
+          },
+          {
+            sql: 'INSERT INTO audit (asset_id, actor, ip, detail) SELECT id, ?, ?, ? FROM assets WHERE tag = ?',
+            args: [actor.name, actor.ip, 'Added to the register', tag],
+          },
+        ]),
+      );
+      return tags;
+    } catch (error) {
+      if (isDuplicate(error, 'hostname')) throw hostnameTaken(fields.hostname);
+      if (!isDuplicate(error, 'tag')) throw error;
+      if (ownTag) throw new FormError(`${ownTag} is already in use.`);
+      if (attempt === 4) throw error;
+    }
+  }
+}
+
+export async function updateAsset(asset: Asset, form: FormData, actor: Actor) {
+  const fields = readFields(form);
+  const changed = columns.filter((c) => fields[c] !== asset[c]);
+  if (!changed.length) return;
+  const statements: InStatement[] = [
+    {
+      sql: `UPDATE assets SET ${changed.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`,
+      args: [...changed.map((c) => fields[c]), asset.id],
+    },
+    audit(
+      actor,
+      `Edited ${changed.map((c) => (c === 'hostname' ? 'computer name' : c.replaceAll('_', ' '))).join(', ')}`,
+      asset.id,
+    ),
+  ];
+  try {
+    await write(statements);
+  } catch (error) {
+    if (isDuplicate(error, 'hostname')) throw hostnameTaken(fields.hostname);
+    throw error;
+  }
+}
+
+/** Change who has the asset or its status, unless someone else changed it first. */
+async function transition(
+  asset: Asset,
+  next: { status: Status; holder: number | null; due: string | null },
+  actor: Actor,
+  detail: string,
+) {
+  const results = await write([
+    {
+      sql: `INSERT INTO audit (asset_id, actor, ip, detail)
+            SELECT id, ?, ?, ? FROM assets WHERE id = ? AND status = ? AND holder_id IS ?`,
+      args: [actor.name, actor.ip, detail, asset.id, asset.status, asset.holder_id],
+    },
+    {
+      sql: `UPDATE assets SET status = ?, holder_id = ?, due_at = ?
+            WHERE id = ? AND status = ? AND holder_id IS ?`,
+      args: [next.status, next.holder, next.due, asset.id, asset.status, asset.holder_id],
+    },
+  ]);
+  if (!results[1].rowsAffected) throw new FormError('Someone else just changed this asset. Check it and try again.');
+}
+
+export async function assignAsset(asset: Asset, form: FormData, actor: Actor) {
+  if (asset.status !== 'stock') throw new FormError('Only an asset in stock can be assigned.');
+  const typed = text(form, 'person');
+  if (!typed) throw new FormError('Choose who the asset is for.');
+  const due = date(form, 'due_at', 'Return date');
+  if (due && due < today()) throw new FormError('The return date is in the past.');
+  const username = typed.match(/\(([^()]+)\)$/)?.[1] ?? typed;
+  const matches = await all<Person>(
+    `SELECT * FROM people WHERE active = 1 AND (username = ? COLLATE NOCASE OR name = ? COLLATE NOCASE)`,
+    [username, typed],
+  );
+  if (!matches.length) throw new FormError(`No active person matches “${typed}”.`);
+  if (matches.length > 1) throw new FormError(`More than one person matches “${typed}”. Use their username.`);
+  await transition(
+    asset,
+    { status: 'assigned', holder: matches[0].id, due },
+    actor,
+    `Assigned to ${matches[0].name}${due ? `, due back ${due}` : ''}`,
+  );
+}
+
+export async function setStatus(asset: Asset, form: FormData, actor: Actor) {
+  const status = String(form.get('status')) as Status;
+  if (!(status in statuses) || status === 'assigned') throw new FormError('Choose a status.');
+  const note = text(form, 'note', 500);
+  const from = asset.holder ? `Returned by ${asset.holder}. ` : '';
+  await transition(
+    asset,
+    { status, holder: null, due: null },
+    actor,
+    `${from}Status: ${statuses[status]}${note ? `. ${note}` : ''}`,
+  );
+}
+
+export const findPeople = (q: string) => {
+  const match = like(q);
+  return all<Pick<Person, 'name' | 'username' | 'department'>>(
+    `SELECT name, username, department FROM people
+     WHERE active = 1 AND (name LIKE ? ESCAPE '\\' OR username LIKE ? ESCAPE '\\') ORDER BY name LIMIT 10`,
+    [match, match],
+  );
+};
+
+export const statusCounts = () =>
+  all<{ status: Status; n: number }>('SELECT status, COUNT(*) AS n FROM assets GROUP BY status');
+
+export const history = (assetId: number) =>
+  all<{ at: string; actor: Actor; detail: string }>(
+    'SELECT at, actor, detail FROM audit WHERE asset_id = ? ORDER BY id DESC',
+    [assetId],
+  );
+
+/** Show a stored YYYY-MM-DD date. */
+export const showDate = (value: string | null) =>
+  value
+    ? new Date(`${value}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+    : '';
+
+export const recentAssetEvents = () =>
+  all<{ tag: string; detail: string; actor: string }>(
+    `SELECT a.tag, e.detail, e.actor FROM audit e JOIN assets a ON a.id = e.asset_id ORDER BY e.id DESC LIMIT 6`,
+  );
+
+export function showTime(value: string) {
+  return new Date(`${value.replace(' ', 'T')}Z`).toLocaleString('en-GB', {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London',
+  });
+}

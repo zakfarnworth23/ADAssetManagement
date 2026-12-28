@@ -1,0 +1,61 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { agentStatus, createAgentToken, hasAgentToken, listComputers } from '../lib/agent.ts';
+import { showDate } from '../lib/assets.ts';
+import { publicUrl } from '../lib/env.ts';
+
+// The new token is shown once, in this answer only. It is never stored.
+const token = Astro.request.method === 'POST' ? await createAgentToken(Astro.locals.user) : '';
+const q = Astro.url.searchParams.get('q')?.trim().slice(0, 100) ?? '';
+const unregistered = Astro.url.searchParams.get('show') === 'unregistered';
+const [agent, hasToken, computers] = await Promise.all([agentStatus(), hasAgentToken(), listComputers(q, unregistered)]);
+---
+<Layout title="Active Directory agent" section="Agent">
+  <div class="columns">
+    <section class="stack">
+      <h1>{!agent ? 'Connect Active Directory' : agent.late ? `${agent.host} has stopped reporting` : `${agent.host} is reporting`}</h1>
+      <p>The agent only reads Active Directory and only sends data out. It never takes instructions from this app.</p>
+      {agent && <dl>
+        <div><dt>Last report</dt><dd>{new Date(agent.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London' })}</dd></div>
+        <div><dt>Domain</dt><dd>{agent.domain}</dd></div>
+        <div><dt>People</dt><dd>{agent.people.toLocaleString('en-GB')}</dd></div>
+        <div><dt>Computers</dt><dd>{agent.computers.toLocaleString('en-GB')}</dd></div>
+        <div><dt>Reports</dt><dd>Every {agent.minutes} minutes</dd></div>
+        <div><dt>Agent version</dt><dd>{agent.version}</dd></div>
+      </dl>}
+      <section class="ruled stack">
+        <h2>Remote control helper</h2>
+        <p>Install this on each technician’s PC, as administrator: <code>.\Install-RemoteControl.ps1 -Domain {agent?.domain ?? 'your.domain'}</code></p>
+        <div><a class="button line" href="/downloads/Install-RemoteControl.ps1" download>Download helper</a></div>
+      </section>
+    </section>
+    <section class="panel ink">
+      <h2>Install on a domain controller</h2>
+      <ol>
+        <li>Download the agent script and read it.</li>
+        <li>Run it as administrator:<code>.\AssetDeskAgent.ps1 -Install -ServerUrl {publicUrl().origin}</code></li>
+        <li>Paste the token when asked.</li>
+      </ol>
+      {token && <div role="status"><b>New token. Copy it now, because it is not shown again:</b><code>{token}</code></div>}
+      <div class="row">
+        <a class="button yellow" href="/downloads/AssetDeskAgent.ps1" download>Download agent</a>
+        <form method="post" action="/agent"><button class="button line">New token</button></form>
+      </div>
+      {hasToken && !token && <p class="muted">A new token stops the current one working.</p>}
+    </section>
+  </div>
+  <section id="computers" class="stack">
+    <h2>Computers in Active Directory</h2>
+    <form class="row filters">
+      <label class="field">Search<input name="q" value={q} placeholder="Computer name or system" /></label>
+      <label class="check"><input type="checkbox" name="show" value="unregistered" checked={unregistered} data-submit-on-change />Only those not in the register</label>
+    </form>
+    {computers.length === 0 ? <p class="muted">No computers to show.</p> : (
+      <div class="scroll"><table>
+        <thead><tr><th>Computer</th><th>System</th><th>Last signed in</th><th>Asset</th></tr></thead>
+        <tbody>{computers.map((c) => <tr><td><b>{c.name}</b></td><td>{c.os}</td><td>{showDate(c.last_logon)}</td><td>{c.tag ? <a class="plate" href={`/assets/${encodeURIComponent(c.tag)}`}>{c.tag}</a> : <a class="button line" href={`/assets/new?computer=${encodeURIComponent(c.name)}`}>Add to register</a>}</td></tr>)}</tbody>
+      </table></div>
+    )}
+    {computers.length === 500 && <p class="muted">Showing the first 500. Search to find others.</p>}
+  </section>
+</Layout>

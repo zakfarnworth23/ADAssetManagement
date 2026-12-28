@@ -1,0 +1,93 @@
+import { defineMiddleware } from 'astro:middleware';
+import { authority, can, currentUser, type Role } from './lib/auth.ts';
+import { configProblems, publicUrl, usesEntra } from './lib/env.ts';
+
+/**
+ * Every page and who may use it: [to view, to submit].
+ * A page that isn't listed here can't be opened by anyone, so a new page
+ * is closed until someone decides who it is for.
+ */
+const access: Record<string, [view: Role | 'anyone' | 'nobody', submit: Role | 'anyone' | 'nobody']> = {
+  '/login': ['anyone', 'anyone'],
+  '/auth/start': ['anyone', 'nobody'],
+  '/auth/callback': ['anyone', 'nobody'],
+  '/api/report': ['nobody', 'anyone'], // The agent. It proves itself with its own token.
+  '/logout': ['nobody', 'Viewer'],
+  '/': ['Viewer', 'nobody'],
+  '/scan': ['Viewer', 'nobody'],
+  '/assets': ['Viewer', 'nobody'],
+  '/assets/new': ['Technician', 'Technician'],
+  '/assets/[tag]': ['Viewer', 'Technician'],
+  '/assets/[tag]/edit': ['Technician', 'Technician'],
+  '/labels': ['Technician', 'nobody'],
+  '/export.csv': ['Technician', 'nobody'],
+  '/api/people': ['Technician', 'nobody'],
+  '/api/remote': ['nobody', 'Technician'],
+  '/agent': ['Admin', 'Admin'],
+  '/audit': ['Admin', 'Admin'],
+};
+
+const plain = (status: number, message: string) =>
+  new Response(message, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+
+function protect(response: Response) {
+  const policy = [
+    "default-src 'none'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "font-src 'self'",
+    "img-src 'self' data:",
+    "connect-src 'self'",
+    `form-action 'self'${usesEntra() ? ` ${new URL(authority()).origin}` : ''}`,
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+  ];
+  // The development server needs inline scripts and styles to reload pages.
+  if (!import.meta.env.DEV) response.headers.set('Content-Security-Policy', policy.join('; '));
+  response.headers.set('Cache-Control', 'no-store');
+  response.headers.set('X-Content-Type-Options', 'nosniff');
+  response.headers.set('X-Frame-Options', 'DENY');
+  response.headers.set('Referrer-Policy', 'same-origin');
+  response.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+  response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  return response;
+}
+
+export const onRequest = defineMiddleware(async (context, next) => {
+  const { request, cookies } = context;
+
+  const problems = configProblems();
+  if (problems.length) {
+    console.error('Asset Desk is not set up safely:', problems.join(' '));
+    return protect(plain(503, 'Asset Desk is not set up yet. The server log says what is missing.'));
+  }
+  // Refuse every other address, including Vercel's own preview addresses.
+  if (request.headers.get('host') !== publicUrl().host) return protect(plain(421, 'This address is not in use.'));
+
+  const reading = request.method === 'GET' || request.method === 'HEAD';
+  if (!reading && request.method !== 'POST') return protect(plain(405, 'That is not allowed.'));
+
+  const rule = Object.hasOwn(access, context.routePattern) ? access[context.routePattern] : undefined;
+  if (!rule) return protect(plain(404, 'There is no page here.'));
+  const needed = rule[reading ? 0 : 1];
+  if (needed === 'nobody') return protect(plain(405, 'That is not allowed.'));
+
+  // A browser always says which site a form or script request came from.
+  const fromAgent = context.routePattern === '/api/report';
+  if (!reading && !fromAgent && request.headers.get('origin') !== publicUrl().origin) {
+    return protect(plain(403, 'That request came from another website.'));
+  }
+
+  context.locals.ip = context.clientAddress ?? null;
+  if (needed !== 'anyone') {
+    const user = await currentUser(cookies, context.locals.ip);
+    if (!user) {
+      if (!reading || context.routePattern.startsWith('/api/')) return protect(plain(401, 'Sign in first.'));
+      const to = context.url.pathname + context.url.search;
+      return protect(context.redirect(`/login?next=${encodeURIComponent(to)}`));
+    }
+    if (!can(user, needed)) return protect(plain(403, `Only a ${needed} can do that. Your role is ${user.role}.`));
+    context.locals.user = user;
+  }
+  return protect(await next());
+});

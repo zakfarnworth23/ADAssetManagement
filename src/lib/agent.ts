@@ -1,0 +1,170 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { all, audit, getSetting, one, write, type Actor } from './db.ts';
+import { FormError } from './assets.ts';
+
+export interface AgentStatus {
+  at: string;
+  host: string;
+  domain: string;
+  version: string;
+  minutes: number;
+  people: number;
+  computers: number;
+}
+
+export interface Computer {
+  id: number;
+  name: string;
+  dns: string | null;
+  os: string | null;
+  last_logon: string | null;
+  active: number;
+  tag: string | null;
+}
+
+const hash = (token: string) => createHash('sha256').update(token).digest();
+
+const putSetting = (key: string, value: string) => ({
+  sql: `INSERT INTO settings (key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+  args: [key, value],
+});
+
+/** Make a new token for the agent. The old one stops working. Only a hash is kept. */
+export async function createAgentToken(actor: Actor) {
+  const token = randomBytes(32).toString('base64url');
+  await write([
+    putSetting('agent_token', hash(token).toString('hex')),
+    // The next agent to report decides the domain again.
+    `DELETE FROM settings WHERE key = 'agent_domain'`,
+    audit(actor, 'Created a new agent token'),
+  ]);
+  return token;
+}
+
+export const hasAgentToken = async () => Boolean(await getSetting('agent_token'));
+
+export async function checkAgentToken(header: string | null) {
+  const saved = await getSetting('agent_token');
+  const token = header?.match(/^Bearer (\S+)$/)?.[1];
+  return Boolean(saved && token && timingSafeEqual(Buffer.from(saved, 'hex'), hash(token)));
+}
+
+export async function agentStatus(): Promise<(AgentStatus & { late: boolean }) | undefined> {
+  const saved = await getSetting('agent_status');
+  if (!saved) return undefined;
+  const status: AgentStatus = JSON.parse(saved);
+  return { ...status, late: Date.now() - Date.parse(status.at) > status.minutes * 3 * 60_000 };
+}
+
+export class ReportError extends Error {}
+
+type Row = Record<string, unknown>;
+
+const text = (value: unknown, max = 255) =>
+  typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null;
+
+function rows(value: unknown, label: string): { guid: string; row: Row }[] {
+  if (!Array.isArray(value)) throw new ReportError(`${label} must be a list.`);
+  return value.map((row: Row) => {
+    const guid = text(row?.guid)?.toLowerCase();
+    if (!guid || !/^[0-9a-f-]{36}$/.test(guid)) throw new ReportError(`${label} contains an entry with no valid guid.`);
+    return { guid, row };
+  });
+}
+
+/** Save a full report. People and computers missing from it are marked as gone, never deleted. */
+export async function saveReport(report: Row) {
+  const users = rows(report.users, 'users');
+  const machines = rows(report.computers, 'computers');
+  // An empty list almost always means a wrong OU, not that everyone has left.
+  if (!users.length) throw new ReportError('The report has no users. Check the UserOU setting. Nothing was changed.');
+
+  const domain = text(report.domain)?.toLowerCase();
+  if (!domain || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) throw new ReportError('The report has no valid domain.');
+  // A token belongs to the first domain that uses it.
+  const known = await getSetting('agent_domain');
+  if (known && known !== domain) throw new ReportError(`This token belongs to ${known}. Create a new token for ${domain}.`);
+
+  const people = users.map(({ guid, row }) => {
+    const username = text(row.username);
+    if (!username) throw new ReportError('users contains an entry with no username.');
+    return {
+      guid, username, name: text(row.name) ?? username, email: text(row.email),
+      department: text(row.department), title: text(row.title), active: row.enabled === false ? 0 : 1,
+    };
+  });
+  const computers = machines.map(({ guid, row }) => {
+    const name = text(row.name, 63);
+    if (!name) throw new ReportError('computers contains an entry with no name.');
+    const dns = text(row.dns)?.toLowerCase();
+    const seen = text(row.lastLogon);
+    return {
+      guid, name, os: text(row.os),
+      // Remote control connects to this name, so accept only names in the domain.
+      dns: dns && /^[a-z0-9][a-z0-9.-]*$/.test(dns) && dns.endsWith(`.${domain}`) ? dns : null,
+      last_logon: seen && !Number.isNaN(Date.parse(seen)) ? new Date(seen).toISOString().slice(0, 10) : null,
+      active: row.enabled === false ? 0 : 1,
+    };
+  });
+
+  const minutes = Number(report.minutes);
+  const status: AgentStatus = {
+    at: new Date().toISOString(),
+    host: text(report.host) ?? 'Unknown',
+    domain,
+    version: text(report.version) ?? 'Unknown',
+    minutes: minutes >= 5 && minutes <= 1440 ? minutes : 60,
+    people: people.filter((p) => p.active).length,
+    computers: computers.filter((c) => c.active).length,
+  };
+
+  await write([
+    'UPDATE people SET active = 0 WHERE guid IS NOT NULL',
+    'UPDATE computers SET active = 0',
+    upsert('people', ['guid', 'username', 'name', 'email', 'department', 'title', 'active'], people),
+    upsert('computers', ['guid', 'name', 'dns', 'os', 'last_logon', 'active'], computers),
+    putSetting('agent_domain', domain),
+    putSetting('agent_status', JSON.stringify(status)),
+  ]);
+  return status;
+}
+
+/** Save every row in one statement, because the database is a network call away. */
+const upsert = (table: 'people' | 'computers', columns: string[], values: object[]) => ({
+  sql: `INSERT INTO ${table} (${columns.join(', ')})
+        SELECT ${columns.map((c) => `value ->> '${c}'`).join(', ')} FROM json_each(?) WHERE true
+        ON CONFLICT(guid) DO UPDATE SET ${columns.slice(1).map((c) => `${c} = excluded.${c}`).join(', ')}`,
+  args: [JSON.stringify(values)],
+});
+
+const select = `SELECT c.*, a.tag FROM computers c LEFT JOIN assets a ON a.hostname = c.name`;
+
+export async function listComputers(q: string, unregistered: boolean) {
+  const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+  return all<Computer>(
+    `${select} WHERE c.active = 1 AND (c.name LIKE ? ESCAPE '\\' OR c.os LIKE ? ESCAPE '\\')
+     ${unregistered ? 'AND a.id IS NULL' : ''} ORDER BY c.name LIMIT 500`,
+    [like, like],
+  );
+}
+
+export const computerNamed = (name: string | null) =>
+  name ? one<Computer>(`${select} WHERE c.active = 1 AND c.name = ?`, [name]) : Promise.resolve(undefined);
+
+/** Record the request, then return the link that opens the helper on the technician's PC. */
+export async function startRemoteControl(id: number, actor: Actor) {
+  const computer = await one<Computer & { asset_id: number | null }>(
+    `SELECT c.*, a.tag, a.id AS asset_id FROM computers c LEFT JOIN assets a ON a.hostname = c.name
+     WHERE c.active = 1 AND c.id = ?`,
+    [id],
+  );
+  if (!computer?.dns) throw new FormError('This computer has no network name in Active Directory.');
+  await write([audit(actor, `Requested remote control of ${computer.name}`, computer.asset_id)]);
+  return `assetdesk-remote://connect/${encodeURIComponent(computer.dns)}`;
+}
+
+export const countUnregistered = async () =>
+  (await one<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM computers c LEFT JOIN assets a ON a.hostname = c.name WHERE c.active = 1 AND a.id IS NULL`,
+  ))!.n;

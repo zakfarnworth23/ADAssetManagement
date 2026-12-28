@@ -1,0 +1,96 @@
+---
+import Layout from '../../../layouts/Layout.astro';
+import Label from '../../../components/Label.astro';
+import Status from '../../../components/Status.astro';
+import { computerNamed } from '../../../lib/agent.ts';
+import { assignAsset, FormError, getAsset, history, setStatus, showDate, showTime, statuses } from '../../../lib/assets.ts';
+import { can } from '../../../lib/auth.ts';
+
+const asset = await getAsset(Astro.params.tag!);
+if (!asset) return new Response('There is no asset with that tag.', { status: 404 });
+const page = `/assets/${encodeURIComponent(asset.tag)}`;
+
+let error = '';
+let typed = '';
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  try {
+    if (form.get('action') === 'assign') await assignAsset(asset, form, Astro.locals.user);
+    else await setStatus(asset, form, Astro.locals.user);
+    return Astro.redirect(page, 303);
+  } catch (e) {
+    if (!(e instanceof FormError)) throw e;
+    error = e.message;
+    typed = String(form.get('person') ?? '');
+  }
+}
+const [events, computer] = await Promise.all([history(asset.id), computerNamed(asset.hostname)]);
+const tech = can(Astro.locals.user, 'Technician');
+const details = [
+  ['Category', asset.category],
+  ['Computer name', asset.hostname],
+  ['Serial number', asset.serial],
+  ['Location', asset.location],
+  ['Make and model', [asset.manufacturer, asset.model].filter(Boolean).join(' ')],
+  ['System', computer?.os],
+  ['Last signed in to domain', computer?.last_logon && showDate(computer.last_logon)],
+  ['Warranty ends', showDate(asset.warranty_until)],
+  ['Bought', showDate(asset.purchase_date)],
+  ['Supplier', asset.supplier],
+  ['Cost', asset.cost === null ? '' : asset.cost.toLocaleString('en-GB', { style: 'currency', currency: 'GBP' })],
+].filter(([, value]) => value);
+const others = Object.entries(statuses).filter(([key]) => key !== asset.status && key !== 'assigned' && key !== 'stock');
+---
+<Layout title={`${asset.tag} ${asset.name}`} section="Assets">
+  <div class="columns">
+    <div class="stack">
+      <div class="row"><span class="plate">{asset.tag}</span><Status asset={asset} /></div>
+      <h1>{asset.name}</h1>
+      {error && <p class="error" role="alert">{error}</p>}
+      <section class="ruled stack">
+        {asset.holder ? (
+          <div class="row between">
+            <div><div class="big">{asset.holder}</div><div class="muted">{asset.holder_active === 0 && 'Has left. '}{asset.due_at ? `Due back ${showDate(asset.due_at)}` : 'No return date'}</div></div>
+            {tech && <form method="post"><button class="button" name="status" value="stock">Return</button></form>}
+          </div>
+        ) : asset.status === 'stock' && tech ? (
+          <form method="post" class="row filters">
+            <label class="field">Assign to<input name="person" value={typed} list="people" data-people required autocomplete="off" placeholder="Start typing a name" /></label>
+            <datalist id="people"></datalist>
+            <label class="field">Due back (optional)<input name="due_at" type="date" /></label>
+            <button class="button" name="action" value="assign">Assign</button>
+          </form>
+        ) : <div class="row between"><div class="big">{statuses[asset.status]}</div>{tech && asset.status !== 'stock' && <form method="post"><button class="button" name="status" value="stock">Put back in stock</button></form>}</div>}
+        {tech && (
+          <form method="post" class="row filters">
+            <label class="field">Note (optional)<input name="note" maxlength="500" placeholder="Cracked screen" /></label>
+            {others.map(([key, name]) => <button class="button line" name="status" value={key}>{{ repair: 'Send to repair', lost: 'Mark lost', retired: 'Retire' }[key] ?? name}</button>)}
+          </form>
+        )}
+      </section>
+      <section class="ruled stack">
+        <dl>{details.map(([name, value]) => <div><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+        {asset.notes && <p class="notes">{asset.notes}</p>}
+        {tech && <div><a class="button line" href={`${page}/edit`}>Edit details</a></div>}
+      </section>
+      <section>
+        <h2>History</h2>
+        <ul class="lines log">{events.map((e) => <li><span class="muted">{showTime(e.at)}</span><span>{e.detail}<br /><span class="muted">{e.actor}</span></span></li>)}</ul>
+      </section>
+    </div>
+    <aside class="stack">
+      <section class="panel yellow asset-label">
+        <Label asset={asset} />
+        {tech && <a class="button" href={`/labels?tag=${encodeURIComponent(asset.tag)}`}>Print label</a>}
+      </section>
+      {tech && computer?.dns && (
+        <section class="panel ink">
+          <h2>Remote control</h2>
+          <p>Opens Remote Desktop on your PC and joins the live session on {computer.name}.</p>
+          <button class="button yellow" type="button" data-remote={computer.id}>Start remote control</button>
+          <p class="muted" data-remote-status role="status">The person using it is asked for permission first. Each request is recorded.</p>
+        </section>
+      )}
+    </aside>
+  </div>
+</Layout>

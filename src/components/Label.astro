@@ -1,0 +1,13 @@
+---
+import { env, orgName, publicUrl } from '../lib/env.ts';
+import { barcode, qrCode } from '../lib/labels.ts';
+interface Props { asset: { tag: string; name: string }; code?: string }
+const { asset, code = 'qr' } = Astro.props;
+const address = new URL(`/assets/${encodeURIComponent(asset.tag)}`, publicUrl()).href;
+const test = env('ENVIRONMENT_NAME');
+---
+{code === 'code128' ? (
+  <div class="label code128"><Fragment set:html={barcode(asset.tag)} /><b>{asset.tag}</b></div>
+) : (
+  <div class="label"><Fragment set:html={qrCode(address)} /><div><div>{test ? `${test}: not for use` : orgName()}</div><b>{asset.tag}</b><div class="item">{asset.name}</div></div></div>
+)}

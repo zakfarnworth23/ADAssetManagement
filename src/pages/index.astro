@@ -1,0 +1,66 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { agentStatus, hasAgentToken, countUnregistered } from '../lib/agent.ts';
+import { countAssets, statusCounts, statuses, type Status } from '../lib/assets.ts';
+import { can } from '../lib/auth.ts';
+import { recentAssetEvents } from '../lib/assets.ts';
+
+const { user } = Astro.locals;
+const [counts, leavers, overdue, warranty, unregistered, recent, agent, token] = await Promise.all([
+  statusCounts(), countAssets({ show: 'leavers' }), countAssets({ show: 'overdue' }), countAssets({ show: 'warranty' }),
+  countUnregistered(), recentAssetEvents(), agentStatus(), hasAgentToken(),
+]);
+const byStatus = new Map(counts.map((c) => [c.status, c.n]));
+const total = counts.reduce((sum, c) => sum + c.n, 0);
+let start = 0;
+const parts = (Object.keys(statuses) as Status[]).map((status) => {
+  const n = byStatus.get(status) ?? 0;
+  const part = { status, n, x: start };
+  start += n;
+  return part;
+});
+const chase = leavers + overdue;
+const attention = [
+  { n: leavers, href: '/assets?show=leavers', title: 'held by people who have left', detail: 'Their Active Directory accounts are disabled or gone', urgent: true },
+  { n: overdue, href: '/assets?show=overdue', title: 'overdue for return', detail: 'Past the date they were due back', urgent: true },
+  ...(can(user, 'Admin') ? [{ n: unregistered, href: '/agent?show=unregistered#computers', title: 'computers not in the register', detail: 'Seen in Active Directory, with no asset record' }] : []),
+  { n: warranty, href: '/assets?show=warranty', title: 'warranties ending soon', detail: 'Within the next 60 days' },
+].filter((item) => item.n > 0);
+const minutes = agent ? Math.round((Date.now() - Date.parse(agent.at)) / 60_000) : 0;
+const ago = minutes >= 120 ? `${Math.round(minutes / 60)} hours` : `${minutes} minutes`;
+---
+<Layout title="Overview" section="Overview">
+  <div class="row between">
+    <h1>{total} {total === 1 ? 'asset' : 'assets'}{chase > 0 && `, ${chase} to chase`}</h1>
+    {can(user, 'Technician') && <a class="button" href="/assets/new">Add asset</a>}
+  </div>
+  {total === 0 ? (
+    <p>The register is empty. {can(user, 'Admin') && !token ? <>Add an asset, or <a href="/agent">connect Active Directory</a> to bring in your computers.</> : 'Add your first asset to start.'}</p>
+  ) : (
+    <section aria-label="Assets by status">
+      <svg class="bar" viewBox={`0 0 ${total} 1`} preserveAspectRatio="none" aria-hidden="true">
+        {parts.map((p) => <rect class={`s-${p.status}`} x={p.x} width={p.n} height="1" />)}
+      </svg>
+      <ul class="key">
+        {parts.map((p) => <li><svg viewBox="0 0 14 14" aria-hidden="true"><rect class={`s-${p.status}`} width="14" height="14" rx="3" /></svg><b>{p.n}</b><span><a href={`/assets?status=${p.status}`}>{statuses[p.status]}</a></span></li>)}
+      </ul>
+    </section>
+  )}
+  <div class="columns">
+    <section>
+      <h2>Needs attention</h2>
+      {attention.length ? (
+        <div class="lines attention">
+          {attention.map((a) => <a href={a.href} class:list={{ urgent: a.urgent }}><b>{a.n}</b><span><b>{a.title}</b><br /><span class="muted">{a.detail}</span></span><span>Review</span></a>)}
+        </div>
+      ) : <p class="muted">Nothing right now.</p>}
+    </section>
+    <section>
+      <h2>Latest changes</h2>
+      <ul class="lines log">
+        {recent.map((e) => <li><span><a class="plate" href={`/assets/${encodeURIComponent(e.tag)}`}>{e.tag}</a></span><span>{e.detail}<br /><span class="muted">{e.actor}</span></span></li>)}
+      </ul>
+    </section>
+  </div>
+  {agent && <p class:list={[agent.late ? 'error' : 'muted']}>Active Directory: {agent.host} last reported {ago} ago.{agent.late && ' It should have reported by now. Check the agent on that server.'}</p>}
+</Layout>

@@ -1,0 +1,43 @@
+---
+import '@fontsource-variable/atkinson-hyperlegible-next';
+import '@fontsource-variable/atkinson-hyperlegible-mono';
+import '../styles/app.css';
+import '../styles/labels.css';
+import { can } from '../lib/auth.ts';
+import { env } from '../lib/env.ts';
+
+interface Props { title: string; section?: string }
+const { title, section } = Astro.props;
+const { user } = Astro.locals;
+const links = user && [
+  ['Overview', '/'],
+  ['Assets', '/assets'],
+  ...(can(user, 'Admin') ? [['Agent', '/agent'], ['Audit log', '/audit']] : []),
+];
+const environment = env('ENVIRONMENT_NAME');
+---
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>{title} · Asset Desk</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script is:inline src="/app.js" defer></script>
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <a class="brand" href="/">Asset Desk{environment && <span>{environment}</span>}</a>
+        {user && (
+          <nav aria-label="Main">
+            {links!.map(([name, href]) => <a href={href} aria-current={name === section ? 'page' : undefined}>{name}</a>)}
+          </nav>
+          <form class="scan" action="/scan"><input name="code" aria-label="Scan or type a tag or serial number" placeholder="Scan a tag or serial" autocomplete="off" required /></form>
+          <form class="who" method="post" action="/logout"><span>{user.name}</span><button>Sign out</button></form>
+        )}
+      </div>
+    </header>
+    <main><slot /></main>
+  </body>
+</html>

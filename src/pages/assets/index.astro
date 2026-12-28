@@ -1,0 +1,63 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import Status from '../../components/Status.astro';
+import { categories, countAssets, listAssets, statuses } from '../../lib/assets.ts';
+import { can } from '../../lib/auth.ts';
+
+const PER_PAGE = 50;
+const { user } = Astro.locals;
+const params = Astro.url.searchParams;
+const get = (key: string) => params.get(key)?.trim().slice(0, 200) ?? '';
+const filters = { q: get('q'), status: get('status'), category: get('category'), show: get('show') };
+const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1);
+const [assets, total] = await Promise.all([listAssets(filters, PER_PAGE, (page - 1) * PER_PAGE), countAssets(filters)]);
+const link = (to: number) => {
+  const next = new URLSearchParams(params);
+  next.set('page', String(to));
+  return `?${next}`;
+};
+const headings: Record<string, string> = { leavers: 'Held by leavers', overdue: 'Overdue', warranty: 'Warranties ending soon' };
+const tech = can(user, 'Technician');
+---
+<Layout title="Assets" section="Assets">
+  <div class="row between">
+    <h1>{headings[filters.show] ?? 'Assets'}</h1>
+    {tech && <div class="row"><a class="button line" href={`/export.csv?${params}`}>Export CSV</a><a class="button" href="/assets/new">Add asset</a></div>}
+  </div>
+  <form class="row filters">
+    <label class="field">Search<input name="q" value={filters.q} placeholder="Name, serial, person or room" /></label>
+    <label class="field">Status<select name="status" data-submit-on-change><option value="">Any status</option>{Object.entries(statuses).map(([key, name]) => <option value={key} selected={key === filters.status}>{name}</option>)}</select></label>
+    <label class="field">Category<select name="category" data-submit-on-change><option value="">All categories</option>{categories.map((c) => <option selected={c === filters.category}>{c}</option>)}</select></label>
+  </form>
+  {assets.length === 0 ? <p>No assets match. {params.size > 0 && <a href="/assets">Show all assets</a>}</p> : (
+    <form action="/labels">
+      {tech && <div class="row between selection" data-selection><b>Tick assets to print their labels</b><button class="button yellow">Print labels</button></div>}
+      <div class="scroll">
+        <table class="stackable">
+          <thead><tr><th>{tech && <input type="checkbox" data-select-all aria-label="Select all on this page" />}</th><th>Tag</th><th>Asset</th><th>Category</th><th>With</th><th>Status</th></tr></thead>
+          <tbody>
+            {assets.map((a) => (
+              <tr>
+                <td>{tech && <input type="checkbox" name="tag" value={a.tag} aria-label={`Select ${a.tag}`} />}</td>
+                <td><a class="plate" href={`/assets/${encodeURIComponent(a.tag)}`}>{a.tag}</a></td>
+                <td><b>{a.name}</b><small>{a.hostname ?? a.serial}</small></td>
+                <td>{a.category}</td>
+                <td>{a.holder ?? 'Nobody'}<small>{a.location}</small></td>
+                <td><Status asset={a} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </form>
+  )}
+  {total > 0 && (
+    <div class="row between">
+      <span class="muted">Showing {(page - 1) * PER_PAGE + (assets.length ? 1 : 0)} to {(page - 1) * PER_PAGE + assets.length} of {total}</span>
+      <div class="row">
+        {page > 1 && <a class="button line" href={link(page - 1)}>Previous page</a>}
+        {page * PER_PAGE < total && <a class="button line" href={link(page + 1)}>Next page</a>}
+      </div>
+    </div>
+  )}
+</Layout>

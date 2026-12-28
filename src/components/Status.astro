@@ -1,0 +1,7 @@
+---
+import { statuses, today, type Asset } from '../lib/assets.ts';
+interface Props { asset: Asset }
+const { asset } = Astro.props;
+const alert = asset.holder_active === 0 ? 'Leaver' : asset.due_at && asset.due_at < today() ? 'Overdue' : '';
+---
+<span class:list={['chip', alert ? 'alert' : asset.status]}>{alert || statuses[asset.status]}</span>

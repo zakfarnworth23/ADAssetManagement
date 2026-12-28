@@ -1,0 +1,31 @@
+---
+import Layout from '../../../layouts/Layout.astro';
+import AssetFields from '../../../components/AssetFields.astro';
+import { FormError, getAsset, updateAsset } from '../../../lib/assets.ts';
+
+const asset = await getAsset(Astro.params.tag!);
+if (!asset) return new Response('There is no asset with that tag.', { status: 404 });
+const page = `/assets/${encodeURIComponent(asset.tag)}`;
+
+let form: FormData | undefined;
+let error = '';
+if (Astro.request.method === 'POST') {
+  form = await Astro.request.formData();
+  try {
+    await updateAsset(asset, form, Astro.locals.user);
+    return Astro.redirect(page, 303);
+  } catch (e) {
+    if (!(e instanceof FormError)) throw e;
+    error = e.message;
+  }
+}
+const value = (key: string) => String((form ? form.get(key) : asset[key as keyof typeof asset]) ?? '');
+---
+<Layout title={`Edit ${asset.tag}`} section="Assets">
+  <h1>Edit {asset.tag}</h1>
+  {error && <p class="error" role="alert">{error}</p>}
+  <form method="post" class="stack">
+    <div class="grid"><AssetFields value={value} /></div>
+    <div class="row"><button class="button">Save changes</button><a class="button line" href={page}>Cancel</a></div>
+  </form>
+</Layout>

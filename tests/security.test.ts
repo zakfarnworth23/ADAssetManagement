@@ -1,0 +1,301 @@
+// Run `npm run build` first. These tests attack the finished build, using a stand-in for Entra ID.
+import assert from 'node:assert/strict';
+import { execFileSync, fork, type ChildProcess } from 'node:child_process';
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:https';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { gzipSync } from 'node:zlib';
+import { createClient } from '@libsql/client';
+
+const TENANT = randomUUID();
+const CLIENT = randomUUID();
+const APP = 'http://localhost:4871';
+const IDP = 'https://localhost:4872';
+const folder = mkdtempSync(join(tmpdir(), 'asset-desk-'));
+const databaseUrl = `file:${join(folder, 'test.db')}`;
+const children: ChildProcess[] = [];
+
+// --- A stand-in for Entra ID ---
+const good = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const bad = generateKeyPairSync('rsa', { modulusLength: 2048 });
+let claims: Record<string, unknown> = {};
+let key = good.privateKey;
+let challenge = '';
+const issuer = `${IDP}/${TENANT}/v2.0`;
+const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+const certFile = join(folder, 'cert.pem');
+execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost',
+  '-addext', 'subjectAltName=DNS:localhost', '-keyout', join(folder, 'key.pem'), '-out', certFile], { stdio: 'ignore' });
+const idp = createServer({ key: readFileSync(join(folder, 'key.pem')), cert: readFileSync(certFile) }, async (req, res) => {
+  const json = (value: object, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+  if (req.url!.endsWith('/.well-known/openid-configuration')) {
+    return json({
+      issuer, authorization_endpoint: `${IDP}/authorize`, token_endpoint: `${IDP}/token`, jwks_uri: `${IDP}/keys`,
+      response_types_supported: ['code'], id_token_signing_alg_values_supported: ['RS256'], subject_types_supported: ['pairwise'],
+    });
+  }
+  if (req.url === '/keys') return json({ keys: [{ ...good.publicKey.export({ format: 'jwk' }), kid: 'k', use: 'sig', alg: 'RS256' }] });
+  let body = '';
+  for await (const chunk of req) body += chunk;
+  const verifier = new URLSearchParams(body).get('code_verifier') ?? '';
+  if (createHash('sha256').update(verifier).digest('base64url') !== challenge) return json({ error: 'invalid_grant' }, 400);
+  const now = Math.floor(Date.now() / 1000);
+  const content = `${b64({ alg: 'RS256', kid: 'k' })}.${b64({ iss: issuer, aud: CLIENT, sub: 's', tid: TENANT, iat: now, exp: now + 300, ...claims })}`;
+  json({ access_token: 'x', token_type: 'Bearer', id_token: `${content}.${sign('sha256', Buffer.from(content), key).toString('base64url')}` });
+});
+
+// --- A small client that behaves like a browser, or like an attacker ---
+interface Answer { status: number; location: string; body: string; headers: Record<string, string | string[] | undefined> }
+class Browser {
+  cookies = new Map<string, string>();
+  port: number;
+  constructor(port = 4871) { this.port = port; }
+  send(method: string, path: string, options: { body?: string | Buffer; headers?: Record<string, string> } = {}) {
+    return new Promise<Answer>((resolve, reject) => {
+      const headers: Record<string, string> = { Host: 'localhost:4871', Cookie: [...this.cookies].map((c) => c.join('=')).join('; ') };
+      if (method === 'POST') Object.assign(headers, { Origin: APP, 'Content-Type': 'application/x-www-form-urlencoded' });
+      const req = request({ port: this.port, host: '127.0.0.1', method, path, headers: { ...headers, ...options.headers } }, async (res) => {
+        let body = '';
+        for await (const chunk of res) body += chunk;
+        for (const cookie of res.headers['set-cookie'] ?? []) {
+          const [name, value] = cookie.split(';')[0].split('=');
+          if (value && value !== 'deleted') this.cookies.set(name, value);
+          else this.cookies.delete(name);
+        }
+        resolve({ status: res.statusCode!, location: res.headers.location ?? '', body, headers: res.headers });
+      });
+      req.on('error', reject).end(options.body);
+    });
+  }
+  get(path: string, headers = {}) { return this.send('GET', path, { headers }); }
+  post(path: string, body = '', headers = {}) { return this.send('POST', path, { body, headers }); }
+  async signIn(extra: Record<string, unknown>, next = '/') {
+    const start = new URL((await this.get(`/auth/start?next=${encodeURIComponent(next)}`)).location);
+    challenge = start.searchParams.get('code_challenge')!;
+    claims = { nonce: start.searchParams.get('nonce'), name: 'Test Person', preferred_username: 'test@school.example', ...extra };
+    return this.get(`/auth/callback?code=abc&state=${start.searchParams.get('state')}`);
+  }
+}
+const as = async (role: string) => {
+  const browser = new Browser();
+  assert.equal((await browser.signIn({ roles: [role] })).location, '/');
+  return browser;
+};
+
+function startApp(port: number, settings: Record<string, string>) {
+  const child = fork(join(import.meta.dirname, 'server.ts'), {
+    cwd: folder, silent: true,
+    env: { PATH: process.env.PATH, PORT: String(port), NODE_EXTRA_CA_CERTS: certFile, PUBLIC_URL: APP, DATABASE_URL: databaseUrl, ...settings },
+  });
+  children.push(child);
+  return new Promise<void>((resolve, reject) => {
+    child.once('message', () => resolve());
+    child.once('exit', () => reject(new Error('The app did not start.')));
+  });
+}
+const entra = { ENTRA_TENANT_ID: TENANT, ENTRA_CLIENT_ID: CLIENT, ENTRA_CLIENT_SECRET: 'secret', ENTRA_AUTHORITY: IDP };
+
+before(async () => {
+  await new Promise<void>((resolve) => idp.listen(4872, resolve));
+  await startApp(4871, entra);
+  await Promise.all([
+    startApp(4873, { ...entra, ENTRA_CLIENT_SECRET: '', LOCAL_PASSWORD: 'a-long-password' }),
+    startApp(4874, { PUBLIC_URL: 'http://assets.school.example', LOCAL_PASSWORD: 'a-long-password' }),
+    startApp(4875, { VERCEL: '1', LOCAL_PASSWORD: 'a-long-password' }),
+    startApp(4876, { ...entra, ENTRA_TENANT_ID: 'common' }),
+  ]);
+});
+after(() => {
+  for (const child of children) child.kill();
+  idp.close();
+  rmSync(folder, { recursive: true });
+});
+
+const pages = ['/', '/assets', '/assets/new', '/assets/IT-00001', '/assets/IT-00001/edit', '/labels?tag=IT-00001', '/export.csv', '/agent', '/audit', '/scan?code=x'];
+
+test('nothing opens without signing in', async () => {
+  const stranger = new Browser();
+  for (const page of pages) assert.match((await stranger.get(page)).location, /^\/login\?next=/, page);
+  assert.equal((await stranger.get('/api/people?q=te')).status, 401);
+  for (const page of ['/assets/new', '/assets/IT-00001', '/agent', '/audit', '/api/remote', '/logout']) {
+    assert.equal((await stranger.post(page)).status, 401, page);
+  }
+});
+
+test('path and header tricks do not get round sign-in', async () => {
+  const stranger = new Browser();
+  for (const path of ['/%61udit', '//audit', '/AUDIT', '/audit/', '/login/../audit', '/login/%2e%2e/audit', '/audit%2f', '/_image?href=/audit', '/_render', '/api/report/../../audit']) {
+    const answer = await stranger.get(path);
+    assert.ok(answer.status !== 200 && !answer.body.includes('Sign everyone out'), `${path} gave ${answer.status}`);
+  }
+  for (const headers of [{ 'x-astro-path': '/audit' }, { 'x-middleware-subrequest': 'middleware' }, { 'x-original-url': '/audit' }, { 'x-astro-locals': '{"user":{"role":"Admin"}}' }]) {
+    const answer = await stranger.get('/audit', headers as never);
+    assert.ok([302, 403].includes(answer.status), JSON.stringify(headers));
+  }
+});
+
+test('a forged session cookie is refused', async () => {
+  const stranger = new Browser();
+  stranger.cookies.set('session', 'A'.repeat(43));
+  assert.equal((await stranger.get('/')).status, 302);
+  const db = createClient({ url: databaseUrl });
+  await as('Admin');
+  const { rows } = await db.execute('SELECT id_hash FROM sessions');
+  stranger.cookies.set('session', String(rows[0].id_hash));
+  assert.equal((await stranger.get('/')).status, 302, 'a value copied from the database is not a session');
+});
+
+test('each role can do only its own work', async () => {
+  const viewer = await as('Viewer');
+  assert.equal((await viewer.get('/assets')).status, 200);
+  for (const page of ['/assets/new', '/export.csv', '/labels?tag=x', '/api/people?q=te', '/agent', '/audit', '/%61udit']) assert.equal((await viewer.get(page)).status, 403, page);
+  for (const page of ['/assets/new', '/assets/IT-00001', '/api/remote', '/agent', '/audit']) assert.equal((await viewer.post(page)).status, 403, page);
+  const technician = await as('Technician');
+  assert.equal((await technician.get('/assets/new')).status, 200);
+  for (const page of ['/agent', '/audit']) {
+    assert.equal((await technician.get(page)).status, 403, page);
+    assert.equal((await technician.post(page)).status, 403, page);
+  }
+});
+
+test('Entra ID accounts without access are refused', async () => {
+  const cases: [string, Record<string, unknown>, string][] = [
+    ['no role', {}, 'role'],
+    ['unknown role', { roles: ['admin', 'Owner'] }, 'role'],
+    ['another tenant', { roles: ['Admin'], tid: randomUUID() }, 'tenant'],
+    ['wrong nonce', { roles: ['Admin'], nonce: 'wrong' }, 'entra'],
+    ['meant for another app', { roles: ['Admin'], aud: 'other' }, 'entra'],
+    ['from another issuer', { roles: ['Admin'], iss: 'https://evil.example' }, 'entra'],
+    ['expired', { roles: ['Admin'], exp: 1000 }, 'entra'],
+  ];
+  for (const [name, extra, problem] of cases) {
+    const browser = new Browser();
+    assert.equal((await browser.signIn(extra)).location, `/login?problem=${problem}`, name);
+    assert.equal((await browser.get('/')).status, 302, name);
+  }
+  key = bad.privateKey;
+  assert.equal((await new Browser().signIn({ roles: ['Admin'] })).location, '/login?problem=entra', 'wrong signature');
+  key = good.privateKey;
+});
+
+test('a sign-in cannot be replayed or finished in another browser', async () => {
+  const victim = new Browser();
+  const start = new URL((await victim.get('/auth/start')).location);
+  challenge = start.searchParams.get('code_challenge')!;
+  claims = { nonce: start.searchParams.get('nonce'), roles: ['Admin'] };
+  const callback = `/auth/callback?code=abc&state=${start.searchParams.get('state')}`;
+  assert.equal((await new Browser().get(callback)).location, '/login?problem=expired');
+  const copy = new Browser();
+  copy.cookies = new Map(victim.cookies);
+  assert.equal((await victim.get(callback)).location, '/');
+  assert.equal((await copy.get(callback)).location, '/login?problem=expired');
+  assert.equal((await new Browser().signIn({ roles: ['Admin'] }).then(() => new Browser().get('/auth/callback?code=abc&state=wrong'))).location, '/login?problem=expired');
+});
+
+test('sign-in only returns to this app', async () => {
+  for (const next of ['//evil.example', 'https://evil.example', '/\\evil.example', '/\t/evil.example', 'javascript:alert(1)']) {
+    assert.equal((await new Browser().signIn({ roles: ['Viewer'] }, next)).location, '/', next);
+  }
+  assert.equal((await new Browser().signIn({ roles: ['Viewer'] }, '/assets?q=x')).location, '/assets?q=x');
+});
+
+test('other websites cannot submit forms or use another address', async () => {
+  const admin = await as('Admin');
+  for (const Origin of ['https://evil.example', 'null', 'http://localhost:9999', '']) {
+    assert.equal((await admin.post('/agent', '', { Origin })).status, 403, Origin);
+  }
+  assert.equal((await admin.get('/', { Host: 'asset-desk-git-stage.vercel.app' })).status, 421);
+  assert.equal((await admin.send('PUT', '/agent')).status, 405);
+  assert.equal((await admin.send('DELETE', '/audit')).status, 405);
+});
+
+test('signing out, idling and "sign everyone out" end sessions at once', async () => {
+  const db = createClient({ url: databaseUrl });
+  const one = await as('Viewer');
+  const copy = new Browser();
+  copy.cookies = new Map(one.cookies);
+  assert.match((await one.post('/logout')).location, /oauth2\/v2\.0\/logout/);
+  assert.equal((await copy.get('/')).status, 302);
+  const idle = await as('Viewer');
+  await db.execute({ sql: 'UPDATE sessions SET seen_at = ?', args: [Date.now() - 61 * 60_000] });
+  assert.equal((await idle.get('/')).status, 302);
+  const old = await as('Viewer');
+  await db.execute({ sql: 'UPDATE sessions SET expires_at = ?', args: [Date.now() - 1] });
+  assert.equal((await old.get('/')).status, 302);
+  const other = await as('Technician');
+  await (await as('Admin')).post('/audit');
+  assert.equal((await other.get('/')).status, 302);
+});
+
+test('pages send strict security headers', async () => {
+  const { headers } = await new Browser().get('/login');
+  const policy = String(headers['content-security-policy']);
+  assert.match(policy, /default-src 'none'/);
+  assert.doesNotMatch(policy, /unsafe/);
+  assert.equal(headers['cache-control'], 'no-store');
+  assert.equal(headers['x-frame-options'], 'DENY');
+});
+
+const guid = randomUUID;
+const report = (change = {}) => gzipSync(JSON.stringify({
+  host: 'DC01', domain: 'school.example', version: '1', minutes: 60,
+  users: [{ guid: guid(), username: 'b.oneil', name: "<script>alert('x')</script> O'Neil", enabled: true }],
+  computers: [{ guid: guid(), name: 'PC-01', dns: 'PC-01.school.example', enabled: true }, { guid: guid(), name: 'PC-02', dns: 'pc-02.evil.example', enabled: true }],
+  ...change,
+}));
+
+test('the agent token is needed, is replaced at once, and stays with one domain', async () => {
+  const agent = new Browser();
+  const send = (token: string, body = report()) => agent.send('POST', '/api/report', { body, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/gzip' } });
+  assert.equal((await send('wrong')).status, 401);
+  assert.equal((await agent.send('POST', '/api/report', { body: report() })).status, 401);
+  const admin = await as('Admin');
+  const newToken = async () => (await admin.post('/agent')).body.match(/not shown again:<\/b><code[^>]*>([\w-]{43})</)![1];
+  const first = await newToken();
+  assert.equal((await send(first)).status, 200);
+  assert.equal((await send(first, report({ domain: 'evil.example' }))).status, 422);
+  assert.equal((await send(first, report({ users: [] }))).status, 422);
+  assert.equal((await send(first, gzipSync(Buffer.alloc(50 * 1024 * 1024)))).status, 400, 'a zip bomb is refused');
+  const second = await newToken();
+  assert.equal((await send(first)).status, 401);
+  assert.equal((await send(second)).status, 200);
+  assert.ok(!(await admin.get('/agent')).body.includes(second), 'the token is shown once');
+});
+
+test('assets, remote control, hostile text and the audit log', async () => {
+  const technician = await as('Technician');
+  const evil = '"><img src=x onerror=alert(1)>';
+  const added = await technician.post('/assets/new', new URLSearchParams({ name: evil, category: 'Laptop', hostname: 'PC-01', notes: '=cmd()', quantity: '1' }).toString());
+  assert.equal(added.location, '/assets/IT-00001');
+  await technician.post('/assets/IT-00001', 'action=assign&person=b.oneil');
+  for (const page of ['/', '/assets', '/assets/IT-00001', '/assets/IT-00001/edit', '/labels?tag=IT-00001', `/assets?q=${encodeURIComponent(evil)}`]) {
+    const { body, status } = await technician.get(page);
+    assert.equal(status, 200, page);
+    // Inside a quoted attribute "<" is only text, so leave out what is properly quoted.
+    const markup = body.replace(/="[^"]*"/g, '');
+    assert.ok(!markup.includes('<img src=x') && !markup.includes('<script>alert'), page);
+  }
+  assert.match((await technician.get('/export.csv')).body, /"'=cmd\(\)"/);
+  assert.equal((await technician.get(`/assets?q=${encodeURIComponent("' OR 1=1--")}`)).body.includes('No assets match'), true);
+
+  const remote = (computer: number) => technician.post('/api/remote', JSON.stringify({ computer }), { 'Content-Type': 'application/json' });
+  const db = createClient({ url: databaseUrl });
+  const { rows } = await db.execute('SELECT id, name FROM computers WHERE active = 1 ORDER BY name');
+  assert.equal(JSON.parse((await remote(Number(rows[0].id))).body).link, 'assetdesk-remote://connect/pc-01.school.example');
+  assert.equal((await remote(Number(rows[1].id))).status, 400, 'a computer outside the domain is refused');
+
+  const log = (await (await as('Admin')).get('/audit')).body;
+  for (const entry of ['Requested remote control of PC-01', 'Exported 1 assets', 'Created a new agent token', 'has no role']) assert.ok(log.includes(entry), entry);
+  await assert.rejects(db.execute('DELETE FROM audit'), /cannot be changed/);
+  await assert.rejects(db.execute("UPDATE audit SET actor = 'x'"), /cannot be changed/);
+});
+
+test('an unsafe setup refuses every page', async () => {
+  for (const [port, why] of [[4873, 'Entra ID half set up'], [4874, 'no HTTPS'], [4875, 'password sign-in on Vercel'], [4876, 'any tenant']] as const) {
+    for (const path of ['/', '/login']) assert.equal((await new Browser(port).get(path)).status, 503, why);
+  }
+});
