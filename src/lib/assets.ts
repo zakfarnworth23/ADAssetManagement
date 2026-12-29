@@ -74,7 +74,7 @@ function where(filters: Filters) {
   const parts: string[] = [];
   const args: Value[] = [];
   if (filters.q) {
-    const columns = ['a.tag', 'a.name', 'a.serial', 'a.hostname', 'a.manufacturer', 'a.model', 'a.location', 'p.name', 'p.username'];
+    const columns = ['a.tag', 'a.name', 'a.category', 'a.serial', 'a.hostname', 'a.manufacturer', 'a.model', 'a.location', 'p.name', 'p.username'];
     const id = toId(filters.q.match(/^(?:id\s*)?(\d{1,10})$/i)?.[1]) ?? 0;
     parts.push(`(a.id = ? OR ${columns.map((c) => `lower(${c}) LIKE lower(?) ESCAPE '\\'`).join(' OR ')})`);
     args.push(id, ...columns.map(() => like(filters.q!)));
