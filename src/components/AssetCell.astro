@@ -1,7 +1,7 @@
 ---
 import Status from './Status.astro';
 import type { DeviceFacts } from '../lib/agent.ts';
-import { showDate, type Asset } from '../lib/assets.ts';
+import { showDate, today, type Asset } from '../lib/assets.ts';
 import { brandOf, systemOf } from '../lib/brands.ts';
 import type { ColumnKey } from '../lib/columns.ts';
 import { showBytes } from '../lib/inventory.ts';
@@ -16,7 +16,7 @@ const systemName = (data?.os?.name ?? facts?.os ?? '').replace(/^Microsoft /, ''
 const system = systemOf(systemName);
 const plain: Partial<Record<ColumnKey, string | number | null | undefined>> = {
   category: a.category, location: a.location, hostname: a.hostname, serial: a.serial, model: a.model ?? data?.model, supplier: a.supplier, id: a.id,
-  due: showDate(a.due_at), warranty: showDate(a.warranty_until), bought: showDate(a.purchase_date),
+  due: showDate(a.due_at), bought: showDate(a.purchase_date),
   cost: a.cost?.toLocaleString('en-GB', { style: 'currency', currency: 'GBP' }),
   processor: data?.cpu?.name?.replace(/\((R|TM|C)\)/gi, '').replace(/ CPU.*| @.*/, ''),
   memory: showBytes(data?.memory?.bytes, 1024),
@@ -29,6 +29,7 @@ const plain: Partial<Record<ColumnKey, string | number | null | undefined>> = {
     <a href={`/assets/${encodeURIComponent(a.tag)}`}>{a.name}</a>
   </div>
 ) : column === 'system' ? (systemName ? <span class="system">{system && <svg viewBox="0 0 24 24" role="img" aria-label={system.name} fill={system.colour}><path d={system.path} /></svg>}{systemName}</span> : <span class="none">–</span>)
+: column === 'warranty' ? (a.warranty_ends ? <span class:list={{ warn: a.warranty_ends < today() }}>{a.warranty_source === 'rule' && 'About '}{showDate(a.warranty_ends)}</span> : <span class="none">–</span>)
 : column === 'status' ? <Status asset={a} />
 : column === 'holder' ? (a.holder ?? <span class="none">Nobody</span>)
 : column === 'manufacturer' ? (a.manufacturer ?? data?.manufacturer ?? <span class="none">–</span>)

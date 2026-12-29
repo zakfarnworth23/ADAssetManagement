@@ -54,6 +54,25 @@ Get-ChildItem "$DevicesFolder\inbox" | Remove-Item -Force
 Set-Requests @()
 Assert (-not (Get-ChildItem "$DevicesFolder\requests")) 'finished requests are cleared'
 
+# Warranty dates, from stand-ins for what Lenovo's and Dell's own tools keep in Windows.
+function Add-Stand([string]$Parent, [string]$Child, [string]$Class, [string]$End, [string]$Type) {
+    $space = ([wmiclass]"\\.\${Parent}:__Namespace").CreateInstance(); $space.Name = $Child; $space.Put() | Out-Null
+    if (-not $Class) { return }
+    $new = New-Object System.Management.ManagementClass "\\.\$Parent\$Child", '', $null
+    $new['__CLASS'] = $Class
+    $new.Properties.Add('Id', [System.Management.CimType]::String, $false); $new.Properties['Id'].Qualifiers.Add('Key', $true)
+    $new.Properties.Add('EndDate', [System.Management.CimType]$Type, $false); $new.Put() | Out-Null
+    $row = ([wmiclass]"\\.\$Parent\${Child}:$Class").CreateInstance(); $row.Id = '1'; $row.EndDate = $End; $row.Put() | Out-Null
+}
+. ([scriptblock]::Create(($embedded -split '(?m)^# Looks once')[0] -replace '(?m)^param\(.*$', ''))
+Assert ($null -eq (Get-WarrantyEnd)) 'a computer without those tools reports no warranty'
+Add-Stand 'root' 'Lenovo' 'Lenovo_WarrantyInformation' '2027-03-31' 'String'
+Assert ((Get-WarrantyEnd) -eq '2027-03-31') 'it reads the date Lenovo keeps'
+Add-Stand 'root' 'dcim'
+Add-Stand 'root\dcim' 'sysman' 'DCIM_AssetWarrantyInformation' '20280630120000.000000+000' 'DateTime'
+Assert ((Get-WarrantyEnd) -eq '2028-06-30') 'and the date Dell keeps, choosing the later one'
+Assert ((Get-Details).warrantyEnds -eq '2028-06-30') 'and hands it in with the other details'
+
 # On its watch, it answers a request within seconds.
 Get-ChildItem "$DevicesFolder\inbox" | Remove-Item -Force
 $watch = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$env:RUNNER_TEMP\details.ps1`" -Share `"$DevicesFolder`" -WatchMinutes 1 -Users"

@@ -19,6 +19,7 @@ export interface Inventory {
   network?: { name?: string; mac?: string; addresses?: string[] }[];
   monitors?: { maker?: string; name?: string; serial?: string }[];
   battery?: { health?: number; charge?: number };
+  warrantyEnds?: string;
   security?: { tpm?: string; secureBoot?: boolean; encrypted?: boolean; antivirus?: string };
 }
 
@@ -38,6 +39,7 @@ const shape: Record<keyof Inventory, Kind> = {
   network: [{ name: 'text', mac: 'text', addresses: ['text'] }],
   monitors: [{ maker: 'text', name: 'text', serial: 'text' }],
   battery: { health: 'number', charge: 'number' },
+  warrantyEnds: 'text',
   security: { tpm: 'text', secureBoot: 'boolean', encrypted: 'boolean', antivirus: 'text' },
 };
 

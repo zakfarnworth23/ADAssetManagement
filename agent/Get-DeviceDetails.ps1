@@ -25,6 +25,16 @@ function Get-Form($System, $Chassis) {
     'Desktop'
 }
 
+# When the maker's own tool keeps the warranty in Windows: Lenovo Commercial Vantage, with its policy to
+# write it to WMI, or Dell Command | Monitor. Only a year-first date is taken, so none is misread.
+function Get-WarrantyEnd {
+    @(Get-Class Lenovo_WarrantyInformation 'root\Lenovo') + @(Get-Class DCIM_AssetWarrantyInformation 'root\dcim\sysman') +
+    @(Get-Class DCIM_AssetExtendedWarrantyInformation 'root\dcim\sysman') | ForEach-Object {
+        if ($_.EndDate -is [datetime]) { $_.EndDate.ToString('yyyy-MM-dd') }
+        elseif ("$($_.EndDate)" -match '^(20\d\d)[-/]?(\d\d)[-/]?(\d\d)') { "$($Matches[1])-$($Matches[2])-$($Matches[3])" }
+    } | Sort-Object | Select-Object -Last 1
+}
+
 function Get-Details {
     $system = Get-Class Win32_ComputerSystem
     $product = Get-Class Win32_ComputerSystemProduct | Select-Object -First 1
@@ -74,6 +84,7 @@ function Get-Details {
         volumes      = @(Get-Class Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { @{ letter = $_.DeviceID; bytes = $_.Size; free = $_.FreeSpace } })
         network      = @(Get-Class Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=TRUE' | ForEach-Object { @{ name = $_.Description; mac = $_.MACAddress; addresses = @($_.IPAddress | Where-Object { $_ -notmatch '^fe80' }) } })
         monitors     = @(Get-Class WmiMonitorID 'root\wmi' | ForEach-Object { @{ maker = ConvertFrom-Codes $_.ManufacturerName; name = ConvertFrom-Codes $_.UserFriendlyName; serial = ConvertFrom-Codes $_.SerialNumberID } })
+        warrantyEnds = Get-WarrantyEnd
         security     = @{
             tpm = $(if ($tpm) { "$($tpm.SpecVersion)".Split(',')[0].Trim() } else { 'None' })
             secureBoot = Get-Quietly { [bool](Confirm-SecureBootUEFI) }

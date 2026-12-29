@@ -1,15 +1,15 @@
 ---
 import Layout from '../layouts/Layout.astro';
 import { agentStatus, hasAgentToken, countUnregistered } from '../lib/agent.ts';
-import { countAssets, statusCounts, statuses, type Status } from '../lib/assets.ts';
+import { countAssets, noticeDays, statusCounts, statuses, type Status } from '../lib/assets.ts';
 import { can } from '../lib/auth.ts';
 import { knownUpdate } from '../lib/updates.ts';
 import { recentAssetEvents } from '../lib/assets.ts';
 
 const { user } = Astro.locals;
-const [counts, leavers, overdue, warranty, unregistered, recent, agent, token] = await Promise.all([
+const [counts, leavers, overdue, warranty, unregistered, recent, agent, token, notice] = await Promise.all([
   statusCounts(), countAssets({ show: 'leavers' }), countAssets({ show: 'overdue' }), countAssets({ show: 'warranty' }),
-  countUnregistered(), recentAssetEvents(), agentStatus(), hasAgentToken(),
+  countUnregistered(), recentAssetEvents(), agentStatus(), hasAgentToken(), noticeDays(),
 ]);
 const byStatus = new Map(counts.map((c) => [c.status, c.n]));
 const total = counts.reduce((sum, c) => sum + c.n, 0);
@@ -25,7 +25,7 @@ const attention = [
   { n: leavers, href: '/assets?show=leavers', title: 'held by people who have left', detail: 'Their Active Directory accounts are disabled or gone', urgent: true },
   { n: overdue, href: '/assets?show=overdue', title: 'overdue for return', detail: 'Past the date they were due back', urgent: true },
   ...(can(user, 'Admin') ? [{ n: unregistered, href: '/agent?show=unregistered#computers', title: 'computers not in the register', detail: 'Seen in Active Directory, with no asset record' }] : []),
-  { n: warranty, href: '/assets?show=warranty', title: 'warranties ending soon', detail: 'Within the next 60 days' },
+  { n: warranty, href: '/warranty', title: warranty === 1 ? 'warranty ending soon' : 'warranties ending soon', detail: `Within the next ${notice} days` },
 ].filter((item) => item.n > 0);
 const update = can(user, 'Admin') ? knownUpdate() : undefined;
 const minutes = agent ? Math.round((Date.now() - Date.parse(agent.at)) / 60_000) : 0;

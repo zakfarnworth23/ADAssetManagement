@@ -602,3 +602,56 @@ test('each person chooses and sorts their own columns, and nothing else gets in'
     assert.equal((await tags(`sort=${encodeURIComponent(sort)}&dir=down`)).length, up.length, sort);
   }
 });
+
+test('warranty dates come from the best source, can be pasted in, and only an Admin sets the rules', async () => {
+  const [admin, technician, viewer] = [await as('Admin'), await as('Technician'), await as('Viewer')];
+  const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'Europe/London' });
+  const add = async (fields: Record<string, string>) => {
+    await technician.post('/assets/new', new URLSearchParams({ category: 'Camera', ...fields }).toString());
+    return String((await db.execute('SELECT tag FROM assets WHERE name = ?', [fields.name]))[0].tag);
+  };
+  const leap = await add({ name: 'Leap camera', serial: 'LEAP-1', purchase_date: '2024-02-29' });
+  const pc = await add({ name: 'Warranty PC', hostname: 'WARRANTY-1', category: 'Laptop', purchase_date: '2024-05-01' });
+  const page = async (tag: string) => (await technician.get(`/assets/${tag}`)).body.match(/<h2>Warranty<\/h2>([\s\S]*?)<\/section>/)![1];
+  assert.match(await page(leap), /No end date yet/);
+
+  assert.equal((await viewer.get('/warranty')).status, 200);
+  assert.doesNotMatch((await viewer.get('/warranty')).body, /name="lines"|name="days"/);
+  assert.equal((await viewer.post('/warranty', 'action=paste&lines=x')).status, 403);
+  assert.equal((await technician.post('/warranty', 'days=90&years-Camera=3')).status, 403, 'a Technician cannot change the rules');
+  assert.equal((await admin.post('/warranty', 'days=90&years-Camera=3&years-Laptop=3&years-Nothing=2&years-Tablet=99')).status, 303);
+  assert.deepEqual((await db.execute('SELECT category FROM warranty_rules ORDER BY category')).map((r) => r.category), ['Camera', 'Laptop']);
+  assert.match(await page(leap), /about 28 Feb 2027[\s\S]*Worked out from the purchase date/);
+
+  // What the computer says beats the sum, and what a person typed beats both.
+  await db.execute("INSERT INTO computers (guid, name, active) VALUES ('warranty-guid', 'WARRANTY-1', 1)");
+  const report = (data: object) => new Browser().send('POST', '/api/report', { body: gzipSync(JSON.stringify({ items: [{ computer: 'WARRANTY-1', data: { model: 'X', ...data } }] })), headers: { Authorization: `Bearer ${inbox}` } });
+  assert.equal((await report({ warrantyEnds: inDays(20) })).status, 200);
+  assert.match(await page(pc), /20 days left[\s\S]*Read from the computer/);
+  for (const bad of ['2027-02-30', '31/12/2027', "2027-01-01'; DROP TABLE assets", '9999-01-01']) {
+    await report({ warrantyEnds: bad });
+    assert.match(await page(pc), /about 1 May 2027/, bad);
+  }
+  await report({ warrantyEnds: inDays(20) });
+
+  const lines = ['Serial,Warranty', `leap-1\t${inDays(-3)}`, `${pc};31/03/2029`, 'NOPE-1,2028-01-01', `${pc},31/02/2028`, '<b>x</b>,2028-01-01'].join('\r\n');
+  const answer = (await technician.post('/warranty', new URLSearchParams({ action: 'paste', lines }).toString())).body;
+  assert.match(answer, /2 dates saved/);
+  assert.match(answer, /4 lines were skipped/);
+  assert.doesNotMatch(answer, /<b>x<\/b>/);
+  assert.match(await page(leap), /Ended 3 days ago[\s\S]*Entered by hand/);
+  assert.match(await page(pc), /31 Mar 2029[\s\S]*Entered by hand/);
+  await report({ warrantyEnds: inDays(20) });
+  assert.match(await page(pc), /31 Mar 2029/, 'a computer never replaces what a person typed');
+
+  const shown = async (show: string) => (await technician.get(`/assets?show=${show}&days=99999&sort=warranty`)).body;
+  assert.match(await shown('warranty-ended'), /Leap camera/);
+  assert.doesNotMatch(await shown('warranty'), /Leap camera|Warranty PC/);
+  await db.execute('UPDATE assets SET warranty_until = NULL WHERE hostname = ?', ['WARRANTY-1']);
+  assert.match(await shown('warranty'), /Warranty PC/);
+  assert.match((await technician.get('/')).body, /Within the next 90 days/);
+  assert.match((await technician.get('/warranty')).body, /in the next 90 days/);
+  assert.match((await technician.get('/export.csv?show=warranty-year')).body, /warranty_ends[\s\S]*Warranty PC[\s\S]*computer/);
+  await db.execute("UPDATE assets SET status = 'retired' WHERE hostname = ?", ['WARRANTY-1']);
+  assert.doesNotMatch(await shown('warranty'), /Warranty PC/, 'retired devices are left out');
+});

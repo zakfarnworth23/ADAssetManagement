@@ -43,7 +43,7 @@ const only = (category: string) => {
   else next.delete('category');
   return `?${next}`;
 };
-const headings: Record<string, string> = { leavers: 'Held by leavers', overdue: 'Overdue', warranty: 'Warranties ending soon' };
+const headings: Record<string, string> = { leavers: 'Held by leavers', overdue: 'Overdue', warranty: 'Warranties ending soon', 'warranty-year': 'Warranties ending within a year', 'warranty-ended': 'Out of warranty', 'warranty-missing': 'No warranty date' };
 ---
 <Layout title="Assets" section="Assets" live>
   <div class="row between">

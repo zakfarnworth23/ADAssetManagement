@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { reportedWarranty } from './warranty.ts';
 import { all, audit, getSetting, one, write, type Actor, type Statement, type Value } from './db.ts';
 import { FormError, isDuplicate, nextNumber } from './assets.ts';
 import { limitSessions } from './auth.ts';
@@ -314,6 +315,7 @@ export async function saveInventory(items: unknown) {
         args: [computer.id, JSON.stringify(data), new Date().toISOString()],
       },
       { sql: 'DELETE FROM refreshes WHERE computer_id = ?', args: [computer.id] },
+      ...reportedWarranty(computer.name, data.warrantyEnds),
       {
         // Fill in blanks, and never replace what a person typed.
         sql: `UPDATE assets SET manufacturer = COALESCE(manufacturer, ?), model = COALESCE(model, ?), serial = COALESCE(serial, ?),

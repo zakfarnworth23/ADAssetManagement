@@ -1,4 +1,4 @@
-import { all, audit, ConflictError, one, toId, write, type Actor, type Statement, type Value } from './db.ts';
+import { all, audit, ConflictError, getSetting, one, toId, write, type Actor, type Statement, type Value } from './db.ts';
 import { assetPrefix } from './env.ts';
 
 export const categories = [
@@ -35,6 +35,9 @@ export interface Asset {
   due_at: string | null;
   holder: string | null;
   holder_active: number | null;
+  /** When the warranty ends, from the best source there is, and which source that was. */
+  warranty_ends: string | null;
+  warranty_source: 'typed' | 'computer' | 'rule' | null;
 }
 
 export interface Person {
@@ -51,15 +54,25 @@ export interface Person {
 /** A problem to show to the person using the form. */
 export class FormError extends Error {}
 
-const select = `SELECT a.*, p.name AS holder, p.active AS holder_active
-  FROM assets a LEFT JOIN people p ON p.id = a.holder_id`;
+const reported = '(SELECT v.ends FROM warranties v WHERE v.hostname = lower(a.hostname))';
+/** A date someone typed, or else one the computer reported, or else the purchase date plus the usual years. */
+export const WARRANTY_ENDS = `COALESCE(a.warranty_until, ${reported},
+  (CAST(substr(a.purchase_date, 1, 4) AS INTEGER) + w.years) || replace(substr(a.purchase_date, 5), '-02-29', '-02-28'))`;
+const from = 'FROM assets a LEFT JOIN people p ON p.id = a.holder_id LEFT JOIN warranty_rules w ON w.category = a.category';
+const select = `SELECT a.*, p.name AS holder, p.active AS holder_active, ${WARRANTY_ENDS} AS warranty_ends,
+  CASE WHEN a.warranty_until IS NOT NULL THEN 'typed' WHEN ${reported} IS NOT NULL THEN 'computer'
+       WHEN a.purchase_date IS NOT NULL AND w.years IS NOT NULL THEN 'rule' END AS warranty_source
+  ${from}`;
 
 const isoDate = (date: Date) => date.toLocaleDateString('sv-SE', { timeZone: 'Europe/London' });
 
 /** Today's date in the UK, as YYYY-MM-DD. The server's own clock is in UTC. */
 export const today = () => isoDate(new Date());
 
-const inDays = (days: number) => isoDate(new Date(Date.now() + days * 86_400_000));
+export const inDays = (days: number) => isoDate(new Date(Date.now() + days * 86_400_000));
+
+/** How many days before the end a warranty counts as ending soon. */
+export const noticeDays = async () => Number(await getSetting('warranty_days')) || 60;
 
 const like = (text: string) => `%${text.replace(/[\\%_]/g, '\\$&')}%`;
 
@@ -70,7 +83,7 @@ export interface Filters {
   show?: string;
 }
 
-function where(filters: Filters) {
+async function where(filters: Filters) {
   const parts: string[] = [];
   const args: Value[] = [];
   if (filters.q) {
@@ -83,22 +96,25 @@ function where(filters: Filters) {
   if (filters.category) (parts.push('a.category = ?'), args.push(filters.category));
   if (filters.show === 'overdue') (parts.push('a.due_at < ?'), args.push(today()));
   if (filters.show === 'leavers') parts.push('p.active = 0');
-  if (filters.show === 'warranty') {
-    parts.push("a.warranty_until BETWEEN ? AND ? AND a.status NOT IN ('retired','lost')");
-    args.push(today(), inDays(60));
+  const inUse = "a.status NOT IN ('retired','lost')";
+  if (filters.show === 'warranty' || filters.show === 'warranty-year') {
+    parts.push(`${WARRANTY_ENDS} BETWEEN ? AND ? AND ${inUse}`);
+    args.push(today(), inDays(filters.show === 'warranty' ? await noticeDays() : 365));
   }
+  if (filters.show === 'warranty-ended') (parts.push(`${WARRANTY_ENDS} < ? AND ${inUse}`), args.push(today()));
+  if (filters.show === 'warranty-missing') parts.push(`${WARRANTY_ENDS} IS NULL AND a.category <> 'Virtual machine' AND ${inUse}`);
   return { sql: parts.length ? ` WHERE ${parts.join(' AND ')}` : '', args };
 }
 
 export async function listAssets(filters: Filters = {}, limit = 1_000_000, offset = 0, order = 'a.tag') {
-  const { sql, args } = where(filters);
+  const { sql, args } = await where(filters);
   return all<Asset>(`${select}${sql} ORDER BY ${order} LIMIT ? OFFSET ?`, [...args, limit, offset]);
 }
 
 export async function countAssets(filters: Filters = {}) {
-  const { sql, args } = where(filters);
+  const { sql, args } = await where(filters);
   const row = await one<{ n: number }>(
-    `SELECT CAST(COUNT(*) AS INTEGER) AS n FROM assets a LEFT JOIN people p ON p.id = a.holder_id${sql}`,
+    `SELECT CAST(COUNT(*) AS INTEGER) AS n ${from}${sql}`,
     args,
   );
   return row!.n;

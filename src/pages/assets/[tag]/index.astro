@@ -2,6 +2,7 @@
 import Layout from '../../../layouts/Layout.astro';
 import Label from '../../../components/Label.astro';
 import Status from '../../../components/Status.astro';
+import Warranty from '../../../components/Warranty.astro';
 import Device from '../../../components/Device.astro';
 import { askOnOpening, computerDetails, computerLogon, computerNamed } from '../../../lib/agent.ts';
 import { assignAsset, FormError, getAsset, history, setStatus, showDate, showTime, statuses } from '../../../lib/assets.ts';
@@ -38,7 +39,6 @@ const details = [
   ['Make and model', !hardware?.at && [asset.manufacturer, asset.model].filter(Boolean).join(' ')],
   ['System', !hardware?.at && computer?.os],
   ['Last signed in to domain', computer?.last_logon && showDate(computer.last_logon)],
-  ['Warranty ends', showDate(asset.warranty_until)],
   ['Bought', showDate(asset.purchase_date)],
   ['Supplier', asset.supplier],
   ['Cost', asset.cost === null ? '' : asset.cost.toLocaleString('en-GB', { style: 'currency', currency: 'GBP' })],
@@ -73,6 +73,7 @@ const others = Object.entries(statuses).filter(([key]) => key !== asset.status &
           </form>
         )}
       </section>
+      {asset.category !== 'Virtual machine' && <Warranty asset={asset} maker={asset.manufacturer ?? hardware?.data.manufacturer ?? asset.name} />}
       <section class="ruled stack">
         <dl>{details.map(([name, value]) => <div><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
         {asset.notes && <p class="notes">{asset.notes}</p>}

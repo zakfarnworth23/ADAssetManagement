@@ -36,7 +36,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Version = '1.4.0'
+$Version = '1.5.0'
 $TaskName = 'Asset Desk Agent'
 $ProgramFolder = Join-Path $env:ProgramFiles 'AssetDesk'
 $DataFolder = Join-Path $env:ProgramData 'AssetDesk'
@@ -72,6 +72,16 @@ function Get-Form($System, $Chassis) {
     if ($Chassis | Where-Object { $_ -in 30, 32 }) { return 'Tablet' }
     if ($System.PCSystemType -eq 2 -or ($Chassis | Where-Object { $_ -in 8, 9, 10, 14, 31 })) { return 'Laptop' }
     'Desktop'
+}
+
+# When the maker's own tool keeps the warranty in Windows: Lenovo Commercial Vantage, with its policy to
+# write it to WMI, or Dell Command | Monitor. Only a year-first date is taken, so none is misread.
+function Get-WarrantyEnd {
+    @(Get-Class Lenovo_WarrantyInformation 'root\Lenovo') + @(Get-Class DCIM_AssetWarrantyInformation 'root\dcim\sysman') +
+    @(Get-Class DCIM_AssetExtendedWarrantyInformation 'root\dcim\sysman') | ForEach-Object {
+        if ($_.EndDate -is [datetime]) { $_.EndDate.ToString('yyyy-MM-dd') }
+        elseif ("$($_.EndDate)" -match '^(20\d\d)[-/]?(\d\d)[-/]?(\d\d)') { "$($Matches[1])-$($Matches[2])-$($Matches[3])" }
+    } | Sort-Object | Select-Object -Last 1
 }
 
 function Get-Details {
@@ -123,6 +133,7 @@ function Get-Details {
         volumes      = @(Get-Class Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { @{ letter = $_.DeviceID; bytes = $_.Size; free = $_.FreeSpace } })
         network      = @(Get-Class Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=TRUE' | ForEach-Object { @{ name = $_.Description; mac = $_.MACAddress; addresses = @($_.IPAddress | Where-Object { $_ -notmatch '^fe80' }) } })
         monitors     = @(Get-Class WmiMonitorID 'root\wmi' | ForEach-Object { @{ maker = ConvertFrom-Codes $_.ManufacturerName; name = ConvertFrom-Codes $_.UserFriendlyName; serial = ConvertFrom-Codes $_.SerialNumberID } })
+        warrantyEnds = Get-WarrantyEnd
         security     = @{
             tpm = $(if ($tpm) { "$($tpm.SpecVersion)".Split(',')[0].Trim() } else { 'None' })
             secureBoot = Get-Quietly { [bool](Confirm-SecureBootUEFI) }

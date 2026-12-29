@@ -1,0 +1,75 @@
+---
+import Layout from '../layouts/Layout.astro';
+import WarrantyTable from '../components/WarrantyTable.astro';
+import { categories, categoryCounts, countAssets, listAssets, noticeDays, WARRANTY_ENDS } from '../lib/assets.ts';
+import { can } from '../lib/auth.ts';
+import { daysLeft, noticeChoices, pasteWarranties, saveWarrantySettings, warrantyRules, yearChoices } from '../lib/warranty.ts';
+
+const { user } = Astro.locals;
+const admin = can(user, 'Admin');
+const tech = can(user, 'Technician');
+let pasted: Awaited<ReturnType<typeof pasteWarranties>> | undefined;
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  if (form.get('action') === 'paste') pasted = await pasteWarranties(String(form.get('lines') ?? ''), user);
+  else {
+    if (!admin) return new Response('Only an Admin can change these settings.', { status: 403 });
+    await saveWarrantySettings(form, user);
+    return Astro.redirect('/warranty?saved=1', 303);
+  }
+}
+const LIMIT = 200;
+const [notice, soonCount, endedCount, missing, year, ended, rules, kinds] = await Promise.all([
+  noticeDays(), countAssets({ show: 'warranty' }), countAssets({ show: 'warranty-ended' }), countAssets({ show: 'warranty-missing' }),
+  listAssets({ show: 'warranty-year' }, LIMIT, 0, `${WARRANTY_ENDS}, a.tag`),
+  listAssets({ show: 'warranty-ended' }, 10, 0, `${WARRANTY_ENDS} DESC, a.tag`), warrantyRules(), categoryCounts(),
+]);
+const soon = year.filter((a) => daysLeft(a.warranty_ends!) <= notice);
+const later = year.filter((a) => daysLeft(a.warranty_ends!) > notice);
+// The kinds this register has, and any that already have a rule.
+const ruled = categories.filter((c) => c !== 'Virtual machine' && (rules.has(c) || kinds.some((k) => k.category === c)));
+---
+<Layout title="Warranty" section="Warranty" live>
+  <div class="row between">
+    <h1>{soonCount ? `${soonCount} ${soonCount === 1 ? 'warranty ends' : 'warranties end'} in the next ${notice} days` : `No warranties end in the next ${notice} days`}</h1>
+    {tech && year.length > 0 && <a class="button line" href="/export.csv?show=warranty-year">Export the next year</a>}
+  </div>
+  {Astro.url.searchParams.has('saved') && <p class="note" role="status">Settings saved.</p>}
+  {pasted && (
+    <div class="note" role="status">
+      <p><b>{pasted.saved} {pasted.saved === 1 ? 'date' : 'dates'} saved.</b>{pasted.problems.length > 0 && ` ${pasted.problems.length} ${pasted.problems.length === 1 ? 'line was' : 'lines were'} skipped:`}</p>
+      {pasted.problems.length > 0 && <ul class="skipped">{pasted.problems.slice(0, 20).map((p) => <li>{p}</li>)}{pasted.problems.length > 20 && <li>and {pasted.problems.length - 20} more</li>}</ul>}
+    </div>
+  )}
+  {soon.length > 0 && <WarrantyTable assets={soon} notice={notice} />}
+  {later.length > 0 && <section class="stack"><h2>Later in the next year</h2><WarrantyTable assets={later} notice={notice} /></section>}
+  {year.length === LIMIT && <p><a href="/assets?show=warranty-year&sort=warranty">See every warranty ending within a year</a></p>}
+  {endedCount > 0 && (
+    <section class="stack">
+      <div class="row between"><h2>Out of warranty ({endedCount})</h2>{endedCount > ended.length && <a href="/assets?show=warranty-ended&sort=warranty&dir=down">See all</a>}</div>
+      <WarrantyTable assets={ended} notice={notice} />
+    </section>
+  )}
+  {missing > 0 && <p class="note">{missing} {missing === 1 ? 'device has' : 'devices have'} no warranty date, so {missing === 1 ? 'it' : 'they'} can’t show above. <a href="/assets?show=warranty-missing">See {missing === 1 ? 'it' : 'them'}</a></p>}
+  {tech && (
+    <div class="columns">
+      {admin && (
+        <form method="post" class="stack ruled">
+          <h2>Fill in dates by itself</h2>
+          <p>Choose how long your warranties usually last. Devices with a purchase date and no other warranty date get one worked out.</p>
+          <div class="years">
+            {ruled.map((c) => <label class="field">{c}<select name={`years-${c}`}><option value="">Don’t work out</option>{yearChoices.map((y) => <option value={y} selected={rules.get(c) === y}>{y} {y === 1 ? 'year' : 'years'}</option>)}</select></label>)}
+          </div>
+          <label class="field">Show as ending soon<select name="days">{noticeChoices.map((d) => <option value={d} selected={d === notice}>{d} days before</option>)}</select></label>
+          <p class="muted">PCs also report their own date if Lenovo Commercial Vantage or Dell Command | Monitor stores one in Windows. A date you type always wins.</p>
+          <div><button class="button">Save settings</button></div>
+        </form>
+      )}
+      <form method="post" class="stack ruled">
+        <h2>Paste dates from a supplier</h2>
+        <label class="field">Serial number or tag, then the end date, one device on each line<textarea name="lines" rows="7" required maxlength="200000" spellcheck="false" placeholder={'5CG1234ABC, 31/03/2028\nIT-00012, 2028-03-31'}></textarea><small>Copying two columns from Excel works. These replace any date already there.</small></label>
+        <div><button class="button" name="action" value="paste">Save dates</button></div>
+      </form>
+    </div>
+  )}
+</Layout>

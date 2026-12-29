@@ -5,7 +5,7 @@ import { audit, write } from '../lib/db.ts';
 
 const columns = [
   'tag', 'name', 'category', 'status', 'holder', 'due_at', 'manufacturer', 'model', 'serial',
-  'hostname', 'location', 'supplier', 'purchase_date', 'cost', 'warranty_until', 'notes',
+  'hostname', 'location', 'supplier', 'purchase_date', 'cost', 'warranty_until', 'warranty_ends', 'warranty_source', 'notes',
 ] as const;
 
 export const GET: APIRoute = async ({ url, locals }) => {

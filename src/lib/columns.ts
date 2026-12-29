@@ -1,3 +1,4 @@
+import { WARRANTY_ENDS } from './assets.ts';
 import { getSetting, write, type Actor } from './db.ts';
 
 export interface Column {
@@ -31,7 +32,7 @@ export const columns = {
   battery: { name: 'Battery health', device: true },
   encrypted: { name: 'Encrypted', device: true },
   read: { name: 'Details read', device: true },
-  warranty: { name: 'Warranty ends', sort: 'a.warranty_until' },
+  warranty: { name: 'Warranty ends', sort: WARRANTY_ENDS },
   bought: { name: 'Bought', sort: 'a.purchase_date' },
   cost: { name: 'Cost', sort: 'a.cost' },
   supplier: { name: 'Supplier', sort: 'lower(a.supplier)' },

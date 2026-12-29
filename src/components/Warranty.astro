@@ -1,0 +1,17 @@
+---
+import { noticeDays, showDate, type Asset } from '../lib/assets.ts';
+import { daysLeft, makerCheck, showDaysLeft, sources } from '../lib/warranty.ts';
+interface Props { asset: Asset; maker: string }
+const { asset, maker } = Astro.props;
+const ends = asset.warranty_ends;
+const days = ends ? daysLeft(ends) : 0;
+const check = makerCheck(maker);
+---
+<section class="ruled row between">
+  <div>
+    <h2>Warranty</h2>
+    {ends ? <p>{days < 0 ? 'Ended' : 'Ends'} {asset.warranty_source === 'rule' && 'about '}{showDate(ends)} <span class:list={['chip', 'days', days < 0 ? 'ended' : days <= (await noticeDays()) ? 'soon' : 'fine']}>{showDaysLeft(ends)}</span></p>
+      <p class="muted">{sources[asset.warranty_source!]}</p> : <p class="muted">No end date yet</p>}
+  </div>
+  {check && <a class="button line" href={check.url} rel="noreferrer" target="_blank">Check with {check.name}</a>}
+</section>

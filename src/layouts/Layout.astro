@@ -15,6 +15,7 @@ const { user } = Astro.locals;
 const links = user && [
   ['Overview', '/'],
   ['Assets', '/assets'],
+  ['Warranty', '/warranty'],
   ...(can(user, 'Admin') ? [['Agent', '/agent'], ['Audit log', '/audit'], ['Updates', '/updates']] : []),
 ];
 const environment = env('ENVIRONMENT_NAME');

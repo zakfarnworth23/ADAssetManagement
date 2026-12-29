@@ -225,3 +225,7 @@ th[aria-sort] { color: var(--ink); } th[aria-sort]::after { content: ' ↑'; } t
 td .system { margin: 0; font-weight: 400; } .system svg { width: 20px; height: 20px; flex: none; }
 footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
 footer span { display: inline-flex; align-items: center; gap: 8px; } footer .dot { width: 9px; height: 9px; }
+
+.chip.days { white-space: nowrap; } .chip.ended { background: #f7dcda; color: #7c1610; } .chip.soon { background: var(--yellow); color: var(--ink); } .chip.fine { background: #dff1e4; color: #0d4a22; }
+.years { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+.skipped { padding-left: 20px; overflow-wrap: anywhere; }

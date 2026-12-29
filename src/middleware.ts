@@ -19,6 +19,7 @@ const access: Record<string, [view: Role | 'anyone' | 'nobody', submit: Role | '
   '/': ['Viewer', 'nobody'],
   '/scan': ['Viewer', 'nobody'],
   '/assets': ['Viewer', 'nobody'],
+  '/warranty': ['Viewer', 'Technician'], // The page itself keeps the settings for Admins.
   '/columns': ['nobody', 'Viewer'],
   '/assets/new': ['Technician', 'Technician'],
   '/assets/[tag]': ['Viewer', 'Technician'],

@@ -55,6 +55,18 @@ Workstation, use **Download for Brady Workstation** and import the file as a lis
 column is the address for the code. The short **ID** on each label can be typed into the
 search box.
 
+## Warranties
+
+The **Warranty** page lists what ends soon, and the Overview counts it. Each device uses the first of these
+it has:
+
+1. A date someone typed, or pasted from a supplier's spreadsheet on the Warranty page.
+2. The date the PC reports. That needs the maker's own tool on the PC: Lenovo Commercial Vantage, with its
+   policy to write warranty information to WMI, or Dell Command | Monitor, if it holds an end date.
+3. The purchase date plus the usual length for that kind of device, which an Admin chooses.
+
+Nothing is sent to the makers.
+
 ## Look after it
 
 - **Back up:** stop the application pool, copy the whole `data` folder, start it again.
