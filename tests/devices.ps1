@@ -64,7 +64,8 @@ function Add-Stand([string]$Parent, [string]$Child, [string]$Class, [string]$End
     $new.Properties.Add('EndDate', [System.Management.CimType]$Type, $false); $new.Put() | Out-Null
     $row = ([wmiclass]"\\.\$Parent\${Child}:$Class").CreateInstance(); $row.Id = '1'; $row.EndDate = $End; $row.Put() | Out-Null
 }
-. ([scriptblock]::Create(($embedded -split '(?m)^# Looks once')[0] -replace '(?m)^param\(.*$', ''))
+$functions = ($embedded -split '(?m)^# Looks once')[0] -replace '(?m)^param\(.*$', ''
+. ([scriptblock]::Create($functions))
 Assert ($null -eq (Get-WarrantyEnd)) 'a computer without those tools reports no warranty'
 Add-Stand 'root' 'Lenovo' 'Lenovo_WarrantyInformation' '2027-03-31' 'String'
 Assert ((Get-WarrantyEnd) -eq '2027-03-31') 'it reads the date Lenovo keeps'
