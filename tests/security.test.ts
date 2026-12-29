@@ -732,7 +732,7 @@ test('CSV files are checked before anything is saved', async () => {
   assert.equal((await technician.get('/import')).status, 403);
   const send = (fields: Record<string, string>, file?: Buffer) => {
     const edge = 'edge-of-part';
-    const parts = Object.entries(fields).map(([name, value]) => Buffer.from(`--${edge}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`));
+    const parts: Buffer[] = Object.entries(fields).map(([name, value]) => Buffer.from(`--${edge}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`));
     if (file) parts.push(Buffer.from(`--${edge}\r\nContent-Disposition: form-data; name="file"; filename="x.csv"\r\nContent-Type: text/csv\r\n\r\n`), file, Buffer.from('\r\n'));
     return admin.send('POST', '/import', { body: Buffer.concat([...parts, Buffer.from(`--${edge}--\r\n`)]), headers: { 'Content-Type': `multipart/form-data; boundary=${edge}` } });
   };
