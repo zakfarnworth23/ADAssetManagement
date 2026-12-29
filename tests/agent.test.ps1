@@ -11,9 +11,12 @@ function Assert($Condition, $Name) { if (-not $Condition) { throw "FAILED: $Name
 
 . ([scriptblock]::Create((Get-Functions (Get-Content "$scripts/AssetDeskAgent.ps1" -Raw))))
 $Version = 'test'
+$PolicyName = 'Asset Desk inventory'; $AccountName = 'AssetDeskAgent'
+function Test-DomainController { $false }
+function Get-ADObject { param($Identity, $LDAPFilter, $Properties) if ($LDAPFilter) { [pscustomobject]@{ Name = '{ABC}' } } else { [pscustomobject]@{ tokenGroups = $script:groups } } }
 function Import-Module {}
 function Get-ADDomain { [pscustomobject]@{ DNSRoot = 'school.example' } }
-function Get-ADOrganizationalUnit { [pscustomobject]@{ DistinguishedName = 'OU=Room 1\, Maths,DC=school,DC=example' } }
+function Get-ADOrganizationalUnit { [pscustomobject]@{ DistinguishedName = 'OU=Room 1\, Maths,DC=school,DC=example'; LinkedGroupPolicyObjects = @('cn={ABC},cn=policies,cn=system,DC=school,DC=example') } }
 $one = [guid]::NewGuid(); $two = [guid]::NewGuid()
 function Get-ADUser {
     param($Filter, $Properties, $SearchBase)
@@ -128,3 +131,68 @@ Assert ($script:asked -eq 1 -and $facts.Groups.Admin -eq 'CN=Real') 'the app can
 $script:reply = 'y'
 Update-AppFacts $facts
 Assert ($facts.Groups.Admin -eq 'CN=Domain Admins') 'unless an administrator here agrees'
+
+# --- An account that can only read ---
+$plain = 'S-1-5-21-1-2-3-515'
+$script:groups = @($plain, 'S-1-5-32-554')
+Assert-OrdinaryAccount 'CN=AssetDeskAgent'
+foreach ($strong in 'S-1-5-21-1-2-3-512', 'S-1-5-21-1-2-3-519', 'S-1-5-32-544', 'S-1-5-32-548', 'S-1-5-32-551', 'S-1-5-9', 'S-1-5-21-1-2-3-516') {
+    $script:groups = @($plain, $strong)
+    Assert $(try { Assert-OrdinaryAccount 'CN=x'; $false } catch { "$_" -match 'administrator rights' }) "refuses an account in $strong"
+}
+$script:groups = @()
+Assert $(try { Assert-OrdinaryAccount 'CN=x'; $false } catch { "$_" -match 'Could not check' }) 'and one it can not check'
+
+# A hardened domain that hides who is disabled must not look like everyone left.
+function Get-ADUser { param($Filter, $LDAPFilter, $Properties, $SearchBase) [pscustomobject]@{ ObjectGUID = $one; SamAccountName = 'hidden'; Enabled = $null } }
+function Get-ADGroup {}
+$config.UserOU = @()
+Assert $(try { [void](Get-Report $config); $false } catch { "$_" -match "can't see which people are disabled" }) 'sends nothing if it can not see who is disabled'
+Assert $(try { [void](Get-Roles ([pscustomobject]@{ Admin = 'CN=A' })); $false } catch { "$_" -match "can't see which people are disabled" }) 'and takes away nobody''s role'
+function Get-ADUser { param($Filter, $LDAPFilter, $Properties, $SearchBase) foreach ($on in $true, $false) { [pscustomobject]@{ ObjectGUID = [guid]::NewGuid(); SamAccountName = "on-$on"; Enabled = $on } } }
+Assert ("$((Get-Roles ([pscustomobject]@{ Admin = 'CN=A' })).Admin)" -eq 'on-True') 'a disabled person has no role'
+Assert ("$(Get-PolicyOUs ([pscustomobject]@{ PolicyOU = @() }))" -eq 'OU=Room 1\, Maths,DC=school,DC=example') 'finds where the Group Policy is linked by reading'
+
+# --- The whole journey on a domain controller, with stand-ins ---
+$DataFolder = Join-Path ([IO.Path]::GetTempPath()) "asset-desk-$([guid]::NewGuid())"
+$ConfigFile = Join-Path $DataFolder 'agent.json'; $PolicyFile = Join-Path $DataFolder 'policy.json'
+$did = New-Object Collections.Generic.List[string]
+$script:groups = @($plain); $script:account = $null; $script:keys = @(); $script:controllers = 1
+function Get-Module { $true }
+function Set-FolderAccess {}
+function New-Rule {}
+function Get-ADDomain { [pscustomobject]@{ DNSRoot = 'school.example'; NetBIOSName = 'SCHOOL' } }
+function Get-ADForest { [pscustomobject]@{ Domains = @('school.example') } }
+function Get-ADDomainController { param($Filter) 1..$script:controllers }
+function Get-ADComputer { param($Filter, $Properties) if ($Filter -cmatch "'(APP|app|DC2)'") { [pscustomobject]@{ Name = $Matches[1].ToUpper(); DistinguishedName = "CN=$($Matches[1].ToUpper()),DC=school,DC=example"; PrimaryGroupID = $(if ($Matches[1] -eq 'DC2') { 516 } else { 515 }) } } }
+function Get-KdsRootKey { $script:keys }
+function Add-KdsRootKey { param($EffectiveTime, [switch]$EffectiveImmediately) $did.Add($(if ($EffectiveImmediately) { 'key later' } else { 'key now' })) }
+function Get-ADServiceAccount { param($Filter) $script:account }
+function New-ADServiceAccount { param($Name, $DNSHostName, $PrincipalsAllowedToRetrieveManagedPassword, $KerberosEncryptionType, $Description) $did.Add("new $Name for $PrincipalsAllowedToRetrieveManagedPassword"); $script:account = [pscustomobject]@{ DistinguishedName = 'CN=AssetDeskAgent' } }
+function Set-ADServiceAccount { param([Parameter(Position = 0)]$Identity, $PrincipalsAllowedToRetrieveManagedPassword, $Description) $did.Add("move to $PrincipalsAllowedToRetrieveManagedPassword") }
+function Select-OUs { 'OU=Rooms,DC=school,DC=example' }
+function Publish-Policy($OUs, $Before, $Share, $Users) { $did.Add("policy $OUs to $Share, users $Users") }
+function Uninstall-Agent { $did.Add('removed'); Remove-Item $ConfigFile }
+function Read-Host($Ask) { foreach ($key in $script:replies.Keys) { if ($Ask -match $key) { return $script:replies[$key] } }; throw "Unexpected question: $Ask" }
+function Get-Run([hashtable]$Replies) { $script:replies = $Replies; $did.Clear(); $why = try { Set-UpDomainController | Out-Null; '' } catch { "$_" }; "$($did -join '; ')$why" }
+
+Assert ((Get-Run @{ 'Which server\?' = 'NOPE' }) -match '^There is no computer called NOPE') 'a wrong name changes nothing'
+Assert ((Get-Run @{ 'Which server\?' = "x' -or Name -like '*" }) -match '^There is no computer') 'nor does a trick in the name'
+Assert ((Get-Run @{ 'Which server\?' = 'DC2' }) -match '^DC2 is a domain controller') 'it will not use another domain controller'
+$script:controllers = 2
+Assert ((Get-Run @{ 'Which server\?' = 'APP'; 'Create it\?' = 'y' }) -eq 'key later') 'with two domain controllers it waits for the key'
+$script:controllers = 1
+$fresh = Get-Run @{ 'Which server\?' = 'app.school.example'; 'Create it\?' = 'y'; 'hand in their own' = 'y'; 'runs Asset Desk' = 'APP'; 'Show who' = 'n' }
+Assert ($fresh -eq 'key now; new AssetDeskAgent for CN=APP,DC=school,DC=example; policy OU=Rooms,DC=school,DC=example to \\app.school.example\AssetDesk$, users False') "a fresh start: $fresh"
+$script:keys = @([pscustomobject]@{ EffectiveTime = (Get-Date).AddDays(-1) })
+$again = Get-Run @{ 'or nothing for APP' = '' }
+Assert ($again -eq 'move to CN=APP,DC=school,DC=example; policy OU=Rooms,DC=school,DC=example to \\app.school.example\AssetDesk$, users False') 'running it again only renews things, and asks nothing else'
+Remove-Item $PolicyFile
+'{"Token":"secret","Share":"\\\\app.school.example\\AssetDesk$","Users":true,"PolicyOU":["OU=Old"]}' | Set-Content $ConfigFile
+$move = Get-Run @{ 'Which server\?' = 'APP'; 'remove this one' = 'n' }
+Assert ($move -match 'policy OU=Old .*users True$' -and (Test-Path $ConfigFile)) 'moving keeps the policy, and the old agent until the new one works'
+Assert ((Get-Content $PolicyFile -Raw) -notmatch 'secret') 'and the domain controller keeps no token'
+Assert ((Get-Run @{ 'Which server\?' = 'APP'; 'remove this one' = 'y' }) -match 'removed$') 'then removes the old one'
+$script:groups = @('S-1-5-21-1-2-3-512')
+Assert ((Get-Run @{ 'Which server\?' = 'APP' }) -match 'administrator rights') 'a service account that someone made an administrator is refused'
+Remove-Item $DataFolder -Recurse -Force

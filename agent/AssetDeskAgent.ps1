@@ -3,17 +3,18 @@
 .SYNOPSIS
   Connects Active Directory, and the hardware details of its computers, to Asset Desk.
 .DESCRIPTION
-  Install it once on a domain controller, from an elevated Windows PowerShell window:
+  Set it up from an elevated Windows PowerShell window:
 
-    .\AssetDeskAgent.ps1 -Install -ServerUrl https://assets.school.local
+    .\AssetDeskAgent.ps1 -Setup
 
-  It asks for the token from the Agent page, then shows your domain as a tree so you can
-  tick the OUs whose computers go in the register. It can also create a Group Policy that
-  has those computers read their own hardware details and hand them in.
+  Run that on a domain controller first. It makes a service account that can read Active Directory
+  but not change it, and the Group Policy that has computers read their own hardware details and
+  hand them in. Then run it on the server that will do the reading, such as the app server. That
+  part needs a local administrator, not a domain administrator. It asks for the token from the
+  Agent page and shows your domain as a tree, to tick the OUs whose computers go in the register.
 
-  It runs as a scheduled task under the low-privilege NETWORK SERVICE account and only makes
-  outgoing connections. The web app can ask it for one thing: to read Active Directory again
-  now. No computer sends anything to a domain controller.
+  It runs as a scheduled task and only makes outgoing connections. The web app can ask it for one
+  thing: to read Active Directory again now. No computer sends anything to a domain controller.
 
   Update it, keeping the token and OUs:
 
@@ -31,18 +32,21 @@
 #>
 [CmdletBinding(DefaultParameterSetName = 'Report')]
 param(
+    [Parameter(ParameterSetName = 'Setup', Mandatory)][switch]$Setup,
     [Parameter(ParameterSetName = 'Install', Mandatory)][switch]$Install,
     [Parameter(ParameterSetName = 'Install', Mandatory)][uri]$ServerUrl,
     [Parameter(ParameterSetName = 'Install')][string[]]$UserOU = @(),
     [Parameter(ParameterSetName = 'Install')][string[]]$ComputerOU = @(),
     [Parameter(ParameterSetName = 'Install')][ValidateRange(5, 1440)][int]$EveryMinutes = 60,
+    # Run as this server's own account in Active Directory, not a service account. It is also an ordinary one.
+    [Parameter(ParameterSetName = 'Install')][switch]$ComputerAccount,
     [Parameter(ParameterSetName = 'Update', Mandatory)][switch]$Update,
     [Parameter(ParameterSetName = 'ChooseOUs', Mandatory)][switch]$ChooseOUs,
     [Parameter(ParameterSetName = 'Uninstall', Mandatory)][switch]$Uninstall
 )
 
 $ErrorActionPreference = 'Stop'
-$Version = '1.6.0'
+$Version = '1.7.0'
 # The only place updates come from. Never the app server: a break-in there must not reach this one.
 $Repository = 'zakfarnworth23/ADAssetManagement'
 $TaskName = 'Asset Desk Agent'
@@ -52,6 +56,9 @@ $ConfigFile = Join-Path $DataFolder 'agent.json'
 $LogFile = Join-Path $DataFolder 'agent.log'
 $StateFile = Join-Path $DataFolder 'agent.state'
 $PolicyName = 'Asset Desk inventory'
+# What a domain controller remembers about the Group Policy. It holds no token.
+$PolicyFile = Join-Path $DataFolder 'policy.json'
+$AccountName = 'AssetDeskAgent'
 
 # Each computer runs this on itself. Source: agent/Get-DeviceDetails.ps1
 $DeviceScript = @'
@@ -239,7 +246,26 @@ function Get-FromEachOU([string[]]$OU, [scriptblock]$Search) {
     foreach ($base in $OU) { & $Search @{ SearchBase = $base } }
 }
 
+function Test-DomainController { (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ProductOptions').ProductType -eq 'LanmanNT' }
+
 # --- What the agent does each time it runs ---
+
+# On some domains an ordinary account can't see whether people are disabled. Going on would report
+# everyone as having left, so stop.
+function Assert-CanSee($People) {
+    if ($People | Where-Object { $null -eq $_.Enabled }) {
+        throw "This account can't see which people are disabled in Active Directory, so nothing was sent. Give it Read access to them. See docs/windows.md."
+    }
+}
+
+# Where the Group Policy is linked, read from Active Directory, because another server may have made it.
+function Get-PolicyOUs($Config) {
+    $known = @($Config.PolicyOU | Where-Object { $_ })
+    if ($known) { return $known }
+    $policy = Get-ADObject -LDAPFilter "(&(objectClass=groupPolicyContainer)(displayName=$PolicyName))" | Select-Object -First 1
+    if (-not $policy) { return }
+    Get-ADOrganizationalUnit -Filter * | Where-Object { "$($_.LinkedGroupPolicyObjects)" -like "*$($policy.Name)*" } | ForEach-Object { $_.DistinguishedName }
+}
 
 function Get-ParentDN([string]$DN) { $DN -replace '^(?:\\.|[^,\\])+,', '' }
 
@@ -247,10 +273,12 @@ function Get-Report($Config) {
     Import-Module ActiveDirectory
 
     # Overlapping OUs can return the same object twice, so keep one of each.
-    $users = Get-FromEachOU $Config.UserOU {
-        param($Scope)
-        Get-ADUser -Filter * -Properties DisplayName, EmailAddress, Department, Title @Scope
-    } | Sort-Object ObjectGUID -Unique | ForEach-Object {
+    $found = @(Get-FromEachOU $Config.UserOU {
+            param($Scope)
+            Get-ADUser -Filter * -Properties DisplayName, EmailAddress, Department, Title @Scope
+        } | Sort-Object ObjectGUID -Unique)
+    Assert-CanSee $found
+    $users = $found | ForEach-Object {
         @{
             guid       = $_.ObjectGUID.ToString()
             username   = [string]$_.SamAccountName
@@ -289,7 +317,9 @@ function Get-Report($Config) {
         # For the tree on the Agent page.
         ous       = @($domain.DistinguishedName; $domain.ComputersContainer; Get-ADOrganizationalUnit -Filter * | ForEach-Object { $_.DistinguishedName }) | Where-Object { $_ }
         register  = $register
-        policy    = @($Config.PolicyOU | Where-Object { $_ })
+        policy    = @(Get-PolicyOUs $Config)
+        # The app suggests moving it if so.
+        onDC      = [bool](Test-DomainController)
     }
 }
 
@@ -338,9 +368,10 @@ function Get-Roles($Groups) {
         if (-not $dn) { continue }
         [void](Get-ADGroup $dn)
         $safe = $dn.Replace('\', '\5c').Replace('*', '\2a').Replace('(', '\28').Replace(')', '\29')
-        # The first number follows groups inside groups. The second leaves out disabled accounts.
-        $filter = "(&(memberOf:1.2.840.113556.1.4.1941:=$safe)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))"
-        $roles[$role] = @(Get-ADUser -LDAPFilter $filter | ForEach-Object { $_.SamAccountName })
+        # The number follows groups inside groups.
+        $members = @(Get-ADUser -LDAPFilter "(memberOf:1.2.840.113556.1.4.1941:=$safe)")
+        Assert-CanSee $members
+        $roles[$role] = @($members | Where-Object { $_.Enabled } | ForEach-Object { $_.SamAccountName })
     }
     $roles
 }
@@ -437,7 +468,7 @@ function Select-OUs([string[]]$Selected) {
         $window.Dispose()
     }
     catch [InvalidOperationException] {
-        throw 'This server cannot show windows (Server Core). Run the installer on a domain controller with a desktop.'
+        throw 'This server cannot show windows (Server Core). Tick the OUs on the Agent page of the app, or run this on a server with a desktop.'
     }
     if ($answer -ne 'OK') { Write-Host 'No change was made to the chosen OUs.'; return $Selected }
     @(Get-Ticked $tree.Nodes)
@@ -457,7 +488,194 @@ function Set-FolderAccess([string]$Path, $Rules) {
     Set-Acl -Path $Path -AclObject $acl
 }
 
-function Get-OwnRules { New-Rule 'S-1-5-18' FullControl; New-Rule 'S-1-5-32-544' FullControl; New-Rule 'S-1-5-20' Modify }
+# The agent's own account can use its folder, and nobody else but administrators can open it.
+function Get-OwnRules([string]$Sid) { New-Rule 'S-1-5-18' FullControl; New-Rule 'S-1-5-32-544' FullControl; if ($Sid) { New-Rule $Sid Modify } }
+
+# --- The account it runs as ---
+
+# Refuses an account that can do more than an ordinary one. Any account can read Active Directory.
+function Assert-OrdinaryAccount([string]$DN) {
+    $groups = @((Get-ADObject $DN -Properties tokenGroups).tokenGroups | ForEach-Object { "$_" })
+    if (-not $groups) { throw "Could not check which groups $DN is in. Nothing was changed." }
+    # Administrators, operators and domain controllers, whatever the language calls them.
+    $strong = @($groups | Where-Object { $_ -match '^S-1-5-32-(544|548|549|550|551|552)$|^S-1-5-9$|^S-1-5-21-[\d-]+-(498|512|516|517|518|519|520|521|526|527)$' })
+    if ($strong) { throw "$DN is in a group with administrator rights ($($strong -join ', ')). The agent only needs to read. Take it out of that group first." }
+}
+
+# Lets the account run in the background on this server, keeping everyone who already may.
+function Add-LogonRight([string]$Sid) {
+    $folder = Join-Path $env:ProgramFiles "AssetDeskSetup-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path $folder | Out-Null
+    try {
+        & secedit.exe /export /cfg "$folder\now.inf" /areas USER_RIGHTS /quiet | Out-Null
+        if (-not (Test-Path "$folder\now.inf")) { throw 'Windows did not say who may run background tasks here.' }
+        $now = Get-Content "$folder\now.inf"
+        # Windows treats a service account's task as either kind, depending on the version.
+        $lines = foreach ($right in 'SeBatchLogonRight', 'SeServiceLogonRight') {
+            $line = $now | Where-Object { $_ -match "^$right\s*=" } | Select-Object -First 1
+            $who = @(if ($line) { $line.Split('=', 2)[1].Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ } })
+            if ("*$Sid" -notin $who) { "$right = $((@($who) + "*$Sid") -join ',')" }
+        }
+        if (-not $lines) { return }
+        @('[Unicode]', 'Unicode=yes', '[Version]', 'signature="$CHICAGO$"', 'Revision=1', '[Privilege Rights]') + $lines | Set-Content "$folder\new.inf" -Encoding Unicode
+        & secedit.exe /configure /db "$folder\new.sdb" /cfg "$folder\new.inf" /areas USER_RIGHTS /quiet | Out-Null
+        if ($LASTEXITCODE) { throw "Windows did not let the account run background tasks here (secedit $LASTEXITCODE)." }
+    }
+    finally { Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# The tools for reading Active Directory, which are part of Windows Server.
+function Install-ReadingTools {
+    if (Get-Module -ListAvailable ActiveDirectory) { return }
+    if (-not (Get-Command Install-WindowsFeature -ErrorAction SilentlyContinue)) { throw 'The agent needs a Windows Server, with the ActiveDirectory module for PowerShell.' }
+    if ((Read-Host 'This server needs the Active Directory tools for PowerShell (RSAT-AD-PowerShell). Install them now? (y/n)') -notmatch '^y') { throw 'Stopped. Nothing was changed.' }
+    Write-Host 'Installing them...'
+    Install-WindowsFeature RSAT-AD-PowerShell | Out-Null
+}
+
+# Chooses who the agent runs as on this server, and makes sure that is an ordinary account.
+function Set-AgentAccount($Config) {
+    $domain = Get-ADDomain
+    if (-not $ComputerAccount) {
+        $account = Get-ADServiceAccount -Filter "SamAccountName -eq '$AccountName$'"
+        $ready = $false
+        if ($account) {
+            try { Install-ADServiceAccount $account; $ready = Test-ADServiceAccount $AccountName } catch { Write-Host "$_" -ForegroundColor Yellow }
+        }
+        if ($ready) {
+            Assert-OrdinaryAccount $account.DistinguishedName
+            Add-LogonRight $account.SID.Value
+            $Config.Account = "$($domain.NetBIOSName)\$AccountName$"
+            $Config.AccountSid = $account.SID.Value
+            Write-Host "It will run as $($Config.Account), which can read Active Directory and not change it."
+            return
+        }
+        if ($account) { Write-Host "`
+This server can't use the service account $AccountName yet. On a domain controller, run the same command and choose this server, $env:COMPUTERNAME." -ForegroundColor Yellow }
+        else { Write-Host "`
+There is no service account yet. It is made by running the same command on a domain controller first." -ForegroundColor Yellow }
+        Write-Host "You can stop and do that, or use this server's own account. That can also only read, but other Windows services here share it."
+        if ((Read-Host "Use this server's own account? (y/n)") -notmatch '^y') { throw 'Stopped. Nothing was changed.' }
+    }
+    Assert-OrdinaryAccount (Get-ADComputer $env:COMPUTERNAME).DistinguishedName
+    $Config.Account = ''
+    $Config.AccountSid = 'S-1-5-20'
+}
+
+# --- On a domain controller: the service account and the Group Policy ---
+
+# Windows makes service accounts' passwords from one key for the whole forest. Returns whether it is ready.
+function Initialize-PasswordKey {
+    $keys = @(Get-KdsRootKey)
+    if ($keys | Where-Object { $_.EffectiveTime -le (Get-Date) }) { return $true }
+    if ($keys) { Write-Host "Your domain's key for service accounts is ready at $(($keys | Sort-Object EffectiveTime)[0].EffectiveTime). Run this again then." -ForegroundColor Yellow; return $false }
+    Write-Host "`
+Service accounts that look after their own passwords need a key in Active Directory, once for the whole forest. You don't have one."
+    if ((Read-Host 'Create it? It is a normal part of Windows and changes nothing else (y/n)') -notmatch '^y') { return $false }
+    if (@(Get-ADDomainController -Filter *).Count -eq 1 -and @((Get-ADForest).Domains).Count -eq 1) {
+        # The usual ten hours are for other domain controllers to receive it, and there are none.
+        Add-KdsRootKey -EffectiveTime (Get-Date).AddHours(-10) | Out-Null
+        return $true
+    }
+    Add-KdsRootKey -EffectiveImmediately | Out-Null
+    Write-Host 'Created. Your other domain controllers need ten hours to receive it. Run this again after that.' -ForegroundColor Yellow
+    $false
+}
+
+# Makes the account, or lets a different server use it. Only that one server can.
+function Set-ServiceAccount($Computer) {
+    $domain = Get-ADDomain
+    $about = 'Asset Desk agent. Reads Active Directory. Needs no groups. Made by AssetDeskAgent.ps1.'
+    $account = Get-ADServiceAccount -Filter "SamAccountName -eq '$AccountName$'"
+    if ($account) { Set-ADServiceAccount $account -PrincipalsAllowedToRetrieveManagedPassword $Computer.DistinguishedName -Description $about }
+    else { New-ADServiceAccount -Name $AccountName -DNSHostName "$AccountName.$($domain.DNSRoot)" -PrincipalsAllowedToRetrieveManagedPassword $Computer.DistinguishedName -KerberosEncryptionType AES128, AES256 -Description $about }
+    $account = Get-ADServiceAccount -Filter "SamAccountName -eq '$AccountName$'"
+    Assert-OrdinaryAccount $account.DistinguishedName
+    Write-Host "The service account $($domain.NetBIOSName)\$AccountName$ is ready. It can read Active Directory and not change it, and only $($Computer.Name) can use it." -ForegroundColor Green
+}
+
+function Read-Json([string]$Path) { if (Test-Path $Path) { Get-Content $Path -Raw -Encoding UTF8 | ConvertFrom-Json } }
+
+# What this domain controller knows about the Group Policy, from here or from an agent that ran here before.
+function Get-PolicyFacts {
+    $saved = Read-Json $PolicyFile
+    if (-not $saved) { $saved = Read-Json $ConfigFile }
+    [pscustomobject]@{ Server = "$($saved.Server)"; Share = "$($saved.Share)"; Users = [bool]$saved.Users; PolicyOU = @($saved.PolicyOU | Where-Object { $_ }) }
+}
+
+function Save-PolicyFacts($Facts) {
+    if (-not (Test-Path $DataFolder)) { New-Item -ItemType Directory -Path $DataFolder | Out-Null; Set-FolderAccess $DataFolder @(Get-OwnRules) }
+    $Facts | ConvertTo-Json | Set-Content -Path $PolicyFile -Encoding UTF8
+}
+
+function Read-UsersChoice {
+    Write-Host "`
+It can also show who is signed in to each computer, or was last. That is personal data: only choose it"
+    Write-Host 'if you need it, and tell your staff and pupils. Technicians and Admins see it, and only the latest is kept.'
+    (Read-Host 'Show who is signed in? (y/n)') -match '^y'
+}
+
+# Chooses which OUs hand in hardware details. It talks to nobody but Active Directory.
+function Set-Policy($Facts) {
+    if (-not $Facts.Share) {
+        $domain = (Get-ADDomain).DNSRoot
+        $name = (Read-Host 'Which server runs Asset Desk? Computers hand their details in there (its name)').Trim().Split('.')[0]
+        if ($name -notmatch '^[A-Za-z0-9-]{1,15}$' -or -not (Get-ADComputer -Filter "Name -eq '$name'")) { throw "There is no computer called $name in the domain." }
+        $Facts.Share = "\\$($name.ToLower()).$domain\AssetDesk$"
+    }
+    $before = $Facts.PolicyOU
+    $Facts.PolicyOU = @(Select-OUs $before)
+    if (-not $Facts.PolicyOU) { Write-Host 'No OUs are ticked, so no computers hand in their details.'; if (-not $before) { return } }
+    else { $Facts.Users = Read-UsersChoice }
+    Publish-Policy $Facts.PolicyOU $before $Facts.Share $Facts.Users
+    Save-PolicyFacts $Facts
+}
+
+function Set-UpDomainController {
+    if (-not (Get-Module -ListAvailable ActiveDirectory)) { throw 'The ActiveDirectory module is missing. Run: Install-WindowsFeature RSAT-AD-PowerShell' }
+    $facts = Get-PolicyFacts
+    $here = Test-Path $ConfigFile
+    Write-Host "`
+The agent should run on another server, as an account that can only read Active Directory. The app server is fine."
+    $name = (Read-Host "Which server? Type its name$(if ($facts.Server) { ", or nothing for $($facts.Server)" } elseif ($here) { ', or nothing to leave it on this domain controller' })").Trim().Split('.')[0]
+    if (-not $name) { $name = $facts.Server }
+    if (-not $name -and $here) { Update-Agent; return }
+    $computer = if ($name -match '^[A-Za-z0-9-]{1,15}$') { Get-ADComputer -Filter "Name -eq '$name'" -Properties PrimaryGroupID }
+    if (-not $computer) { throw "There is no computer called $name in the domain. Nothing was changed." }
+    if ($computer.PrimaryGroupID -in 516, 521) { throw "$name is a domain controller. Choose another server. Nothing was changed." }
+    if (-not (Initialize-PasswordKey)) { return }
+    Set-ServiceAccount $computer
+    $facts.Server = $computer.Name
+    Save-PolicyFacts $facts
+
+    if ($facts.Share -and $facts.PolicyOU) {
+        Publish-Policy $facts.PolicyOU $facts.PolicyOU $facts.Share $facts.Users
+    }
+    elseif ((Read-Host 'Should your computers hand in their own hardware details? This makes a Group Policy (y/n)') -match '^y') { Set-Policy $facts }
+
+    if ($here -and (Read-Host "`
+There is an older agent on this domain controller. Does the Agent page already show $name reporting, so that I can remove this one? (y/n)") -match '^y') {
+        Uninstall-Agent
+        Write-Host "All done. The agent runs only on $name now." -ForegroundColor Green
+        return
+    }
+    Write-Host "`
+Next:" -ForegroundColor Green
+    Write-Host '  1. In the app, open Admin, Agent and choose New token.'
+    Write-Host "  2. On $name, as a local administrator, run the same command as here. Don't sign in there as a domain administrator."
+    if ($here) { Write-Host "  3. When the Agent page shows $name reporting, run it here once more to remove the older agent." }
+}
+
+# One command for every case: what it does depends on which computer this is.
+function Start-Setup {
+    Assert-Administrator
+    if (Test-DomainController) { Set-UpDomainController; return }
+    if (Test-Path $ConfigFile) { Update-Agent; return }
+    $address = (Read-Host 'The address of your Asset Desk, such as https://assets.school.local').Trim()
+    if ($address -notmatch '^https?://') { $address = "https://$address" }
+    $script:ServerUrl = [uri]$address
+    Install-Agent
+}
 
 function New-TaskXml([string]$Script, [string]$Share, [bool]$Users) {
     $e = { param($t) [Security.SecurityElement]::Escape($t) }
@@ -520,6 +738,7 @@ function Set-RegisterOUs($Config) {
     $Config.RegisterOU = @(Select-OUs $before)
     if (-not $Config.RegisterOU) { Write-Host 'No OUs are ticked, so computers are listed on the Agent page but not added to the register.'; return }
     $Config.RegisterOU | ForEach-Object { Write-Host "  $_" }
+    if (-not (Test-DomainController)) { return }
     if (-not $Config.Share) {
         Write-Host 'Hardware details need Asset Desk to run on your own Windows server, so that step is left out.'
         return
@@ -527,9 +746,7 @@ function Set-RegisterOUs($Config) {
     Write-Host "`nAsset Desk can also read each computer's maker, model, battery and so on. This makes a Group Policy,"
     Write-Host "linked to those OUs, that has each computer hand its own details in to the app server:  $($Config.Share)"
     if ((Read-Host 'Is that your app server, and shall I create or update the policy? (y/n)') -match '^y') {
-        Write-Host "`nIt can also show who is signed in to each computer, or was last. That is personal data: only choose it"
-        Write-Host 'if you need it, and tell your staff and pupils. Technicians and Admins see it, and only the latest is kept.'
-        $Config.Users = (Read-Host 'Show who is signed in? (y/n)') -match '^y'
+        $Config.Users = Read-UsersChoice
         Publish-Policy $Config.RegisterOU @($Config.PolicyOU) $Config.Share $Config.Users
         $Config.PolicyOU = $Config.RegisterOU
     }
@@ -582,9 +799,7 @@ function Confirm-Certificate([uri]$Site) {
 function Install-Agent {
     Assert-Administrator
     if ($ServerUrl.Scheme -ne 'https') { throw 'ServerUrl must start with https://.' }
-    if (-not (Get-Module -ListAvailable ActiveDirectory)) {
-        throw 'The ActiveDirectory module is missing. Run: Install-WindowsFeature RSAT-AD-PowerShell'
-    }
+    Install-ReadingTools
     Confirm-Certificate $ServerUrl
     $secure = Read-Host 'Paste the agent token' -AsSecureString
     $token = (New-Object Net.NetworkCredential('', $secure)).Password.Trim()
@@ -601,7 +816,10 @@ function Install-Agent {
         Users        = $false
         Groups       = $null
         EveryMinutes = $EveryMinutes
+        Account      = ''
+        AccountSid   = 'S-1-5-20'
     }
+    if (-not (Test-DomainController)) { Set-AgentAccount $config }
     Write-Host 'Sending a first report...'
     $result = Send-Report $config
     Write-Host "Accepted: $($result.people) people and $($result.computers) computers."
@@ -613,7 +831,7 @@ function Install-Agent {
         $config.PolicyOU = @($old.PolicyOU | Where-Object { $_ })
     }
     if (Test-Path $StateFile) { Remove-Item $StateFile -Force }
-    Set-FolderAccess $DataFolder @(Get-OwnRules)
+    Set-FolderAccess $DataFolder @(Get-OwnRules $config.AccountSid)
     Set-AppFacts $config
     if ($config.Groups) {
         Write-Host "`nTo end access within minutes when someone leaves, it will watch who is in these groups:"
@@ -622,22 +840,39 @@ function Install-Agent {
     Save-Config $config
     Set-RegisterOUs $config
     Save-Config $config
-    Register-Agent
+    Register-Agent $config
     Write-Host "Installed. It checks Active Directory every $EveryMinutes minutes. Log: $LogFile"
+    Show-FirstRun
 }
 
 # Puts this version of the script in place, and has Windows run it.
-function Register-Agent {
+function Register-Agent($Config) {
     $script = Join-Path $ProgramFolder 'AssetDeskAgent.ps1'
     if ($PSCommandPath -ne $script) { Copy-Item $PSCommandPath $script -Force }
 
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $action = New-ScheduledTaskAction -Execute $powershell -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`""
     $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 2)
-    $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-20' -LogonType ServiceAccount -RunLevel Limited
+    # Windows fetches a service account's password itself, so none is typed or stored here.
+    $principal = if ($Config.Account) { New-ScheduledTaskPrincipal -UserId $Config.Account -LogonType Password -RunLevel Limited }
+    else { New-ScheduledTaskPrincipal -UserId 'S-1-5-20' -LogonType ServiceAccount -RunLevel Limited }
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
     Start-ScheduledTask -TaskName $TaskName
+}
+
+# Waits for the first run as its own account, and says how it went. Until now it was you doing the reading.
+function Show-FirstRun {
+    Write-Host 'Checking that it works as its own account...'
+    $since = (Get-Date).AddSeconds(-5)
+    for ($i = 0; $i -lt 45; $i++) {
+        Start-Sleep -Seconds 2
+        $line = if ((Test-Path $LogFile) -and (Get-Item $LogFile).LastWriteTime -ge $since) { Get-Content $LogFile -Tail 1 }
+        if ($line -match 'Failed: ') { Write-Host "It started, but: $line" -ForegroundColor Yellow; return }
+        if ($line) { Write-Host "It works. $line" -ForegroundColor Green; return }
+    }
+    $code = (Get-ScheduledTaskInfo $TaskName).LastTaskResult
+    Write-Host ('It has not reported yet. Windows says 0x{0:X8}. See "If the agent does not start" in docs/windows.md.' -f $code) -ForegroundColor Yellow
 }
 
 # Saves the agent from the latest release in a folder, once it matches what GitHub recorded when it was
@@ -661,7 +896,7 @@ function Save-LatestAgent([string]$Folder) {
 # A newer version over an older one. The token, OUs and addresses stay as they are.
 function Update-Agent {
     Assert-Administrator
-    if (-not (Test-Path $ConfigFile)) { throw 'The agent is not installed here. Run this script with -Install.' }
+    if (-not (Test-Path $ConfigFile)) { throw 'The agent is not installed here. Run this script with -Setup.' }
     if ($PSCommandPath -eq (Join-Path $ProgramFolder 'AssetDeskAgent.ps1')) {
         # Only administrators can write here, so nobody can swap the file before it runs.
         $folder = Join-Path $env:ProgramFiles "AssetDeskSetup-$([guid]::NewGuid().ToString('N'))"
@@ -675,11 +910,13 @@ function Update-Agent {
     }
     $config = Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
     if (Test-Path $StateFile) { Remove-Item $StateFile -Force }
-    Register-Agent
+    Register-Agent $config
     $policy = @($config.PolicyOU | Where-Object { $_ })
     # The policy carries the script that computers run, so renew that too.
-    if ($policy -and $config.Share) { Publish-Policy $policy $policy $config.Share ([bool]$config.Users) }
+    $onDC = Test-DomainController
+    if ($onDC -and $policy -and $config.Share) { Publish-Policy $policy $policy $config.Share ([bool]$config.Users) }
     Write-Host "The agent is now version $Version. It reports again within two minutes."
+    if ($onDC) { Write-Host "It still runs on this domain controller, with more rights than it needs. To move it to another server as a read-only account, run it with -Setup." -ForegroundColor Yellow }
 }
 
 function Uninstall-Agent {
@@ -691,11 +928,13 @@ function Uninstall-Agent {
     Write-Host "The Asset Desk agent has been removed. If you made the Group Policy '$PolicyName', delete it in Group Policy Management."
 }
 
+if ($Setup) { Start-Setup; return }
 if ($Install) { Install-Agent; return }
 if ($Update) { Update-Agent; return }
 if ($Uninstall) { Uninstall-Agent; return }
 
-if (-not (Test-Path $ConfigFile)) { throw 'The agent is not installed. Run this script with -Install.' }
+if ($ChooseOUs -and -not (Test-Path $ConfigFile) -and (Test-DomainController)) { Assert-Administrator; Set-Policy (Get-PolicyFacts); return }
+if (-not (Test-Path $ConfigFile)) { throw 'The agent is not installed. Run this script with -Setup.' }
 if ($ChooseOUs) {
     Assert-Administrator
     $config = Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json

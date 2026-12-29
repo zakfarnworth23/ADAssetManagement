@@ -146,7 +146,9 @@ function Invoke-RestMethod { [pscustomobject]@{ people = 1; computers = 1 } }
 # The windows are tested in tests/devices.ps1. Nobody is here to click them.
 $agentScript = (Get-Content "$root\agent\AssetDeskAgent.ps1" -Raw).Replace("    Set-RegisterOUs `$config`n    Save-Config `$config`n", '').Replace("    Set-RegisterOUs `$config`r`n    Save-Config `$config`r`n", '')
 Set-Content "$env:RUNNER_TEMP\AssetDeskAgent.ps1" $agentScript -Encoding UTF8
-& "$env:RUNNER_TEMP\AssetDeskAgent.ps1" -Install -ServerUrl "https://$site"
+# This machine is in no domain, so it uses its own account, and these answer for Active Directory.
+function Get-ADObject { param($Identity, $LDAPFilter, $Properties) if (-not $LDAPFilter) { [pscustomobject]@{ tokenGroups = @('S-1-5-21-1-2-3-515') } } }
+& "$env:RUNNER_TEMP\AssetDeskAgent.ps1" -Install -ServerUrl "https://$site" -ComputerAccount
 Remove-Item Function:\Get-Module, Function:\Import-Module, Function:\Invoke-RestMethod, Function:\Invoke-WebRequest
 
 $task = Get-ScheduledTask 'Asset Desk Agent'
@@ -155,6 +157,28 @@ $log = 'C:\ProgramData\AssetDesk\agent.log'
 for ($i = 0; $i -lt 60 -and -not (Test-Path $log); $i++) { Start-Sleep -Seconds 1 }
 # The token is made up. This answer shows that it ran, read its settings and reached the web app.
 Assert ((Test-Path $log) -and (Get-Content $log -Raw) -match 'Failed: .*token is not valid') 'the scheduled agent runs, and logs what went wrong'
+# A service account needs a right to run in the background. Someone else's must stay as it was.
+$stand = "Aa1!$([guid]::NewGuid())".Substring(0, 14)
+New-LocalUser 'agentstand' -Password (ConvertTo-SecureString $stand -AsPlainText -Force) | Out-Null
+$standSid = (Get-LocalUser 'agentstand').SID.Value
+function Get-Right { & secedit.exe /export /cfg "$env:RUNNER_TEMP\rights.inf" /areas USER_RIGHTS /quiet | Out-Null; Get-Content "$env:RUNNER_TEMP\rights.inf" }
+$rightsBefore = Get-Right
+$ast = [Management.Automation.Language.Parser]::ParseFile("$root\agent\AssetDeskAgent.ps1", [ref]$null, [ref]$null)
+. ([scriptblock]::Create($ast.Find({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Add-LogonRight' }, $true).Extent.Text))
+Add-LogonRight $standSid
+$rightsAfter = Get-Right
+foreach ($right in 'SeBatchLogonRight', 'SeServiceLogonRight') {
+    $was = "$($rightsBefore | Where-Object { $_ -match "^$right\s*=" })" -replace '^.*=\s*', '' -split ',' | Where-Object { $_ }
+    $is = "$($rightsAfter | Where-Object { $_ -match "^$right\s*=" })" -replace '^.*=\s*', '' -split ','
+    Assert ($is.Count -eq @($was).Count + 1 -and -not (Compare-Object @($was) $is | Where-Object SideIndicator -eq '<=')) "$right gains one account and keeps the other $(@($was).Count)"
+}
+$others = { param($Lines) $Lines | Where-Object { $_ -match '^Se' -and $_ -notmatch '^Se(Batch|Service)LogonRight' } }
+Assert (-not (Compare-Object (& $others $rightsBefore) (& $others $rightsAfter))) 'and no other right changes'
+Register-ScheduledTask -TaskName 'stand in' -User 'agentstand' -Password $stand -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit 7') | Out-Null
+Start-ScheduledTask 'stand in'; Start-Sleep -Seconds 6
+Assert ((Get-ScheduledTaskInfo 'stand in').LastTaskResult -eq 7) 'an ordinary account can now run a background task here'
+Unregister-ScheduledTask 'stand in' -Confirm:$false; Remove-LocalUser 'agentstand'
+
 # Updating it with the one-line command. It must ask nothing.
 $global:answers = @{}
 $before = Get-Content 'C:\ProgramData\AssetDesk\agent.json' -Raw

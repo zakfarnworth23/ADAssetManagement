@@ -2,41 +2,74 @@
 
 Try both on a test machine first.
 
-## The domain controller agent
+## The Active Directory agent
 
-It needs Windows PowerShell and the ActiveDirectory module, which most domain
-controllers already have, and outgoing HTTPS to this app.
+The agent reads Active Directory and sends it to the app. It runs on an ordinary server, such as the
+app server, as a **service account that can read Active Directory but not change it**. Nothing of
+Asset Desk needs to keep running on a domain controller.
 
-1. In the app, open **Agent** and choose **New token**.
-2. On the domain controller, in PowerShell as administrator:
+It is the same command everywhere, in PowerShell as administrator:
 
-       irm https://assetdesk.farnworth.org.uk/agent.ps1 | iex
+    irm https://assetdesk.farnworth.org.uk/agent.ps1 | iex
 
-   It downloads the agent from the latest GitHub release and checks it, then asks for your app's
-   address, such as `https://assets.school.local`.
-3. If it does not know the site's certificate, it shows the fingerprint and asks.
-4. A window shows your domain as a tree. Tick the OUs whose computers belong in the
-   register. You can change this later here or on the **Agent** page: the
+1. **On a domain controller, as a domain administrator.** Say which server will run the agent. It
+   makes the service account `AssetDeskAgent$`, which only that server can use, and offers to make the
+   Group Policy for hardware details. If your forest has no key for service accounts it offers to
+   create one. With more than one domain controller, that takes ten hours to be ready.
+2. **In the app**, open **Admin, Agent** and choose **New token**.
+3. **On the server you named, as a local administrator.** Your account must be able to read Active
+   Directory, but do not use a domain administrator there. It installs the Active Directory tools if
+   they are missing, asks for the app's address and token, and shows your domain as a tree. Tick the
+   OUs whose computers belong in the register. You can change this later on the **Agent** page: the
    newest choice counts.
-5. It offers to make a Group Policy for hardware details. See below.
 
-Run the same command to update it. It keeps the token and OUs, and asks nothing. From version 1.6.0
-the agent can also update itself, without that website:
+If the server does not know the site's certificate, it shows the fingerprint and asks.
+
+### Moving it off a domain controller
+
+Before version 1.7.0 the agent ran on a domain controller as NETWORK SERVICE, which there means the
+domain controller itself. That can do far more than read. Follow the same three steps. A new token
+stops the old agent from sending. When the Agent page shows the new server, run the command on the
+domain controller once more, and it removes the old one.
+
+### What the account can do
+
+It is a group managed service account, in no groups but the one every computer is in. Windows makes and changes its
+password, and nobody sees it. It can read what any ordinary account can: no password data, and nothing
+it can change, unless your domain gives ordinary accounts more. The agent refuses an account that is in an administrators' or operators' group.
+It can't notice rights that someone gave the account directly on an OU, so give it none.
+
+Without the service account, the agent can use the server's own computer account, which is also an
+ordinary one, but is shared with other Windows services on that server.
+
+### If the agent does not start
+
+- **0x80070569** (logon type): a Group Policy controls **Log on as a batch job** or **Log on as a
+  service** on that server. Add `AssetDeskAgent$` to it.
+- **0x8007052E** (password): the server can't use the account. Run the command on a domain controller
+  again and choose this server. Then run `klist purge -li 0x3e7` on the server, or restart it.
+- **"can't see which people are disabled"**: your domain hides that from ordinary accounts. In Active
+  Directory Users and Computers, give `AssetDeskAgent$` **Read** access to the user objects in your
+  OUs. The agent stops rather than report everyone as having left.
+
+### Updating
+
+Run the command on the server that runs the agent. Now and then, run it on a domain controller too:
+the Group Policy carries the script that computers run. The agent can also update itself, without
+that website:
 
     & 'C:\Program Files\AssetDesk\AssetDeskAgent.ps1' -Update
 
 **Never run a command on a domain controller that points at the app server.** The agent and the
 remote control helper come only from GitHub, so that a break-in on the app server can't spread.
 
-If the domain controller has no internet access, download `AssetDeskAgent.ps1` from the release on
-another PC. Check that `Get-FileHash` gives the SHA-256 shown beside it on GitHub, copy it over, and
-run it there with `-Update`, or with `-Install -ServerUrl https://assets.school.local`.
+Without internet access, download `AssetDeskAgent.ps1` from the release on another PC. Check that
+`Get-FileHash` gives the SHA-256 shown beside it on GitHub, copy it over, and run it with `-Setup`.
 
-It checks for work every two minutes and reads Active Directory every hour, as NETWORK
-SERVICE, not as an administrator. Its log is `C:\ProgramData\AssetDesk\agent.log`. If people
-sign in with AD, it also says who is in the app's three groups, so that someone removed from
-one loses access within a few minutes. If you change which groups the app uses, install the
-agent again.
+It checks for work every two minutes and reads Active Directory every hour. Its log is
+`C:\ProgramData\AssetDesk\agent.log`. If people sign in with AD, it also says who is in the app's three
+groups, so that someone removed from one loses access within a few minutes. If you change which groups
+the app uses, install the agent again.
 
 To send only some people, add `-UserOU 'OU=Staff,DC=school,DC=local'`. Send no more than
 you need: pupils' names are personal data.
@@ -64,7 +97,7 @@ signs in, unlocks or signs out, which shows within a minute or two, and only the
 - Opening a device's page as a Technician, or pressing **Refresh**, leaves a note there.
   Computers keep a light watch for it, so the answer usually shows within half a minute.
 
-To change which OUs hand in details, on the domain controller:
+To change which OUs hand in details, download `AssetDeskAgent.ps1` from GitHub, and on a domain controller run
 `.\AssetDeskAgent.ps1 -ChooseOUs`
 
 To stop, delete the policy in Group Policy Management. A computer whose details do not

@@ -17,6 +17,8 @@ export interface AgentStatus {
   computers: number;
   /** Where the Group Policy for hardware details is linked. */
   policy: string[];
+  /** Whether it runs on a domain controller, where it has more rights than it needs. */
+  onDC?: boolean;
 }
 
 export interface Details {
@@ -150,6 +152,7 @@ export async function saveReport(report: Row) {
     people: people.filter((p) => p.active).length,
     computers: computers.filter((c) => c.active).length,
     policy: names(report.policy, 500),
+    onDC: report.onDC === true,
   };
 
   await write([

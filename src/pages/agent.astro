@@ -42,6 +42,7 @@ const state = agent && agentState(agent.version);
       {state === 'newer' && (
         <div class="version bad"><b>This app is behind</b><span>The agent is version {agent!.version}, newer than the {AGENT_VERSION} this app expects. <a href="/updates">Update Asset Desk</a> on the app server.</span></div>
       )}
+      {agent?.onDC && <div class="version bad"><b>It can do more than it needs</b><span>The agent runs on a domain controller, as the domain controller itself. Move it to another server, with an account that can only read Active Directory.</span></div>}
       <p>The agent only reads Active Directory and only sends data out. This app can ask it for one thing: to read it again now.</p>
       {agent && <dl>
         <div><dt>Last report</dt><dd>{new Date(agent.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London' })}</dd></div>
@@ -58,10 +59,18 @@ const state = agent && agentState(agent.version);
       </section>
     </section>
     <section class="panel ink">
-      <h2>{agent ? 'Update the agent' : 'Install on a domain controller'}</h2>
-      <p>In PowerShell as administrator, on the domain controller:</p>
+      <h2>{agent ? 'Update or move the agent' : 'Set up the agent'}</h2>
+      <p>Everywhere, it is the same command, in PowerShell as administrator:</p>
       <code>{AGENT_COMMAND}</code>
-      {agent ? <p>It keeps your token and OUs, so it asks nothing. To start again, run <b>AssetDeskAgent.ps1 -Uninstall</b> there, make a new token, then run this.</p> : <p>Choose <b>New token</b> first, and paste it when asked. The address it asks for is <b>{publicUrl().origin}</b></p>}
+      {agent ? (
+        <p>{agent.onDC ? <>Run it on <b>{agent.host}</b> first. It makes a read-only account and says what to do next.</> : <>Run it on <b>{agent.host}</b> to update the agent, then on a domain controller to update the Group Policy.</>} It keeps your OUs.</p>
+      ) : (
+        <ol>
+          <li>On a domain controller. It makes an account that can only read Active Directory.</li>
+          <li>Choose <b>New token</b> below.</li>
+          <li>On the server that will run the agent, such as this app’s. Paste the token, and give <b>{publicUrl().origin}</b> as the address.</li>
+        </ol>
+      )}
       <p class="muted">It comes from GitHub and is checked, never from this server, so a break-in here can’t use it to reach your domain controller. Never run a command there that points at this site.</p>
       {token && <div role="status"><b>New token. Copy it now, because it is not shown again:</b><code>{token}</code></div>}
       <div class="row">

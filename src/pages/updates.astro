@@ -30,7 +30,7 @@ const checked = state && new Date(state.at).toLocaleString('en-GB', { dateStyle:
     {agent && <div><dt>Agent on {agent.host}</dt><dd>{agent.version}, {agentOld ? `out of date (latest is ${AGENT_VERSION})` : 'up to date'}</dd></div>}
     {checked && <div><dt>Last checked</dt><dd>{checked}</dd></div>}
   </dl>
-  {agentOld && <p class="note">Your agent is older than this app. On the domain controller, in PowerShell as administrator, run: <b>{AGENT_COMMAND}</b> It keeps your token and OUs.</p>}
+  {agentOld && <p class="note">Your agent is older than this app. On {agent.host}, in PowerShell as administrator, run: <b>{AGENT_COMMAND}</b> It keeps your token and OUs.</p>}
   {newest?.download && (
     <section class="panel ink">
       <h2>{update ? `Install ${update.version}` : 'Install or repair'}</h2>

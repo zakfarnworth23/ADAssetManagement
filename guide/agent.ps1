@@ -1,4 +1,5 @@
-# Installs or updates the Asset Desk agent on a domain controller. There, in PowerShell as administrator:
+# Sets up or updates the Asset Desk agent: first on a domain controller, then on the server that runs it.
+# In PowerShell, as administrator:
 #
 #   irm https://<this site>/agent.ps1 | iex
 #
@@ -31,14 +32,16 @@
         }
         Write-Host "The agent from $($release.tag_name) matches what GitHub published."
         $do = @{ Update = $true }
-        if (-not (Test-Path "$env:ProgramData\AssetDesk\agent.json")) {
+        # From version 1.7.0 the agent works out what this computer needs.
+        if ((Get-Content $agent -Raw).Contains('[switch]$Setup')) { $do = @{ Setup = $true } }
+        elseif (-not (Test-Path "$env:ProgramData\AssetDesk\agent.json")) {
             $address = (Read-Host 'The address of your Asset Desk, such as https://assets.school.local').Trim()
             if ($address -notmatch '^https?://') { $address = "https://$address" }
             $do = @{ Install = $true; ServerUrl = $address }
         }
         if ($PSVersionTable.PSEdition -eq 'Core') {
             # The tools it needs come with Windows PowerShell, not PowerShell 7.
-            $words = if ($do.Update) { @('-Update') } else { @('-Install', '-ServerUrl', $do.ServerUrl) }
+            $words = if ($do.Setup) { @('-Setup') } elseif ($do.Update) { @('-Update') } else { @('-Install', '-ServerUrl', $do.ServerUrl) }
             & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $agent @words
             if ($LASTEXITCODE) { throw 'The agent was not installed. The reason is above.' }
         }

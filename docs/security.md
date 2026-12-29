@@ -13,10 +13,11 @@
   can be ended at once. Cookies are `__Host-`, HttpOnly and Secure.
 - **No cross-site use.** Form posts must come from this app's own address, and the
   content security policy allows no inline or outside scripts.
-- **The domain controller receives nothing.** The agent only makes outgoing calls. The app can
-  ask it for one thing: to read Active Directory again now. Where computers send their details
-  and which groups it reports on are shown when it is installed, and the app can't change them
-  afterwards.
+- **Active Directory is read-only to it.** The agent runs on an ordinary server as a service account
+  that is in no privileged groups, with a password that only Windows knows. It only makes outgoing
+  calls. The app can ask it for one thing: to read Active Directory again now. Which groups it reports
+  on is shown when it is installed, and the app can't change that afterwards. Making the account and the
+  Group Policy needs a domain administrator, once, on a domain controller.
 - **A break-in on the app server stops there.** It gives out no scripts for anyone to run. The agent
   and the remote control helper come from GitHub releases, and are checked against the SHA-256 that
   GitHub recorded. The agent refuses a changed or older version, and asks before it watches other

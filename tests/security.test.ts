@@ -497,6 +497,16 @@ test('chosen OUs, hardware details and refreshing', async () => {
   assert.ok((await send({ poll: true })).report);
 });
 
+test('the Agent page says when the agent has more rights than it needs', async () => {
+  const admin = await as('Admin');
+  const token = (await admin.post('/agent', 'action=token')).body.match(/not shown again:<\/b><code[^>]*>([\w-]{43})</)![1];
+  const report = (onDC?: unknown) => new Browser().send('POST', '/api/report', { body: gzipSync(JSON.stringify({ host: 'SRV', domain: 'school.example', version: '1.7.0', minutes: 60, onDC, users: [{ guid: guid(), username: 'b.oneil', enabled: true }], computers: [] })), headers: { Authorization: `Bearer ${token}` } });
+  for (const [value, warns] of [[true, true], [false, false], [undefined, false], ['<b>', false]] as const) {
+    assert.equal((await report(value)).status, 200);
+    assert.equal((await admin.get('/agent')).body.includes('It can do more than it needs'), warns, String(value));
+  }
+});
+
 test('labels carry a short ID that finds the asset, at any label size', async () => {
   const technician = await as('Technician');
   const { id, tag } = (await db.execute("SELECT id, tag FROM assets WHERE hostname = 'AUTO-1'"))[0];

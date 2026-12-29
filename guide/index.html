@@ -141,13 +141,15 @@ ENTRA_CLIENT_SECRET</pre><button type="button" data-copy>Copy</button></div></li
         <div class="next"><button class="button" type="button" data-next>It works</button><button class="button line" type="button" data-back>Back</button></div>
       </section>
       <section class="stack" id="agent" data-step="Active Directory" hidden>
-        <h2 tabindex="-1">Connect your domain controller</h2>
-        <p>The agent sends the names of people and computers to your app every hour. It only reads Active Directory. The app can ask it to read Active Directory again, and nothing else.</p>
+        <h2 tabindex="-1">Connect Active Directory</h2>
+        <p>The agent sends the names of people and computers to your app every hour. It runs on an ordinary server, such as the app server, with an account that can read Active Directory but not change it.</p>
+        <p>In PowerShell as administrator, it is the same command in both places:</p>
+        <div class="command"><pre>irm https://assetdesk.farnworth.org.uk/agent.ps1 | iex</pre><button type="button" data-copy>Copy</button></div>
         <ol class="plain">
-          <li>In your app, open <a data-app="/agent" target="_blank" rel="noopener">Admin, Agent</a> and choose <b>New token</b>.</li>
-          <li>On a domain controller, in PowerShell as administrator:<div class="command"><pre>irm https://assetdesk.farnworth.org.uk/agent.ps1 | iex</pre><button type="button" data-copy>Copy</button></div>When it asks for the address, type <code>https://<span data-fill="address"></span></code>. It comes from GitHub and is checked, never from your app server. Run the same command to update it.</li>
-          <li>If it shows a certificate fingerprint, check that it matches the one the installer showed. Then paste the token.</li>
-          <li>Tick the OUs whose computers belong in the register, and let it create the Group Policy. Each computer then hands in its own maker, model and hardware once a day, to your app server. Nothing is installed on them.</li>
+          <li><b>On a domain controller, as a domain administrator.</b> Say which server will run the agent. It makes the read-only account, and a Group Policy that has each computer hand in its own maker, model and hardware once a day. Nothing is installed on them.</li>
+          <li><b>In your app</b>, open <a data-app="/agent" target="_blank" rel="noopener">Admin, Agent</a> and choose <b>New token</b>.</li>
+          <li><b>On the server you chose, as a local administrator.</b> When it asks for the address, type <code>https://<span data-fill="address"></span></code>, then paste the token. Tick the OUs whose computers belong in the register.</li>
+          <li>If it shows a certificate fingerprint, check that it matches the one the installer showed.</li>
         </ol>
         <details><summary>Send only some people, such as staff</summary><p>Pupils’ names are personal data, so send only what you need. Download <b>AssetDeskAgent.ps1</b> from <a href="https://github.com/zakfarnworth23/ADAssetManagement/releases/latest" target="_blank" rel="noopener">the latest release</a>, and run this instead:</p><div class="command"><pre>Unblock-File .\AssetDeskAgent.ps1
 .\AssetDeskAgent.ps1 -Install -ServerUrl https://<span data-fill="address"></span> -UserOU 'OU=Staff,DC=school,DC=local'</pre><button type="button" data-copy>Copy</button></div></details>
