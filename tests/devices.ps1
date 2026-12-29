@@ -158,7 +158,7 @@ function Import-Module {}
 function Send-ToApp($Config, $Content) { $global:sent += , $Content; [pscustomobject]@{ report = '2026-12-28T10:00:00Z'; share = '\\evil.test\AssetDesk$'; groups = @{ Admin = 'CN=Domain Admins' } } }
 function Send-Report { $global:reports++; [pscustomobject]@{ people = 1; computers = 1 } }
 function Get-ADGroup { param($Identity) if ($Identity -notmatch 'Desk') { throw 'asked about another group' } }
-function Get-ADUser { param($LDAPFilter) $global:filter = $LDAPFilter; [pscustomobject]@{ SamAccountName = 'someone' } }
+function Get-ADUser { param($LDAPFilter) $global:filter = $LDAPFilter; [pscustomobject]@{ SamAccountName = 'someone'; Enabled = $true }; [pscustomobject]@{ SamAccountName = 'disabled'; Enabled = $false } }
 @{ ServerUrl = 'https://x'; EveryMinutes = 60; RegisterOU = @(); Groups = @{ Admin = 'CN=Desk (IT),DC=corp,DC=test'; Technician = ''; Viewer = '' } } | ConvertTo-Json | Set-Content $ConfigFile
 Invoke-Agent; Invoke-Agent
 Assert ($reports -eq 1) 'it reads Active Directory only when due or asked'

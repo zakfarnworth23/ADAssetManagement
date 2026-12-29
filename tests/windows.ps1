@@ -174,9 +174,11 @@ foreach ($right in 'SeBatchLogonRight', 'SeServiceLogonRight') {
 }
 $others = { param($Lines) $Lines | Where-Object { $_ -match '^Se' -and $_ -notmatch '^Se(Batch|Service)LogonRight' } }
 Assert (-not (Compare-Object (& $others $rightsBefore) (& $others $rightsAfter))) 'and no other right changes'
-Register-ScheduledTask -TaskName 'stand in' -User 'agentstand' -Password $stand -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c exit 7') | Out-Null
-Start-ScheduledTask 'stand in'; Start-Sleep -Seconds 6
-Assert ((Get-ScheduledTaskInfo 'stand in').LastTaskResult -eq 7) 'an ordinary account can now run a background task here'
+Register-ScheduledTask -TaskName 'stand in' -User 'agentstand' -Password $stand -Action (New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument '-NoProfile -NonInteractive -Command "exit 7"') | Out-Null
+Start-ScheduledTask 'stand in'
+# Its first run makes a profile, which takes a while.
+for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Seconds 2; $code = (Get-ScheduledTaskInfo 'stand in').LastTaskResult; if ($code -notin 267009, 267011) { break } }
+Assert ($code -eq 7) ('an ordinary account can now run a background task here (0x{0:X8})' -f $code)
 Unregister-ScheduledTask 'stand in' -Confirm:$false; Remove-LocalUser 'agentstand'
 
 # Updating it with the one-line command. It must ask nothing.
