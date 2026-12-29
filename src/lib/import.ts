@@ -175,7 +175,7 @@ export async function planDevices(text: string, actor: Actor): Promise<Plan> {
       if (changed.length) {
         plan.statements.push({ sql: `UPDATE assets SET ${changed.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, args: [...changed.map((c) => values[c]!), before.id] });
       }
-      const all = [...changed.map((c) => ({ warranty_until: 'warranty end', hostname: 'computer name' })[c as string] ?? c.replaceAll('_', ' ')), ...link(before.tag, row, before)];
+      const all = [...changed.map((c) => c === 'warranty_until' ? 'warranty end' : c === 'hostname' ? 'computer name' : c.replaceAll('_', ' ')), ...link(before.tag, row, before)];
       if (!all.length) return void plan.same++;
       plan.changed.push(`${before.tag} ${before.name}: ${all.join(', ')}`);
       plan.statements.push(audit(actor, `Imported from a file: ${all.join(', ')}`, before.id));
