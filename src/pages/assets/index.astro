@@ -1,6 +1,8 @@
 ---
 import Layout from '../../layouts/Layout.astro';
-import Status from '../../components/Status.astro';
+import AssetCell from '../../components/AssetCell.astro';
+import { deviceFacts } from '../../lib/agent.ts';
+import { allowedColumns, chosenColumns, columns, orderBy, type Column, type ColumnKey } from '../../lib/columns.ts';
 import { categories, categoryCounts, countAssets, listAssets, statuses } from '../../lib/assets.ts';
 import { toId } from '../../lib/db.ts';
 import { can } from '../../lib/auth.ts';
@@ -11,7 +13,24 @@ const params = Astro.url.searchParams;
 const get = (key: string) => params.get(key)?.trim().slice(0, 200) ?? '';
 const filters = { q: get('q'), status: get('status'), category: get('category'), show: get('show') };
 const page = toId(params.get('page')) ?? 1;
-const [kinds, assets, total] = await Promise.all([categoryCounts(), listAssets(filters, PER_PAGE, (page - 1) * PER_PAGE), countAssets(filters)]);
+const tech = can(user, 'Technician');
+const sort = get('sort');
+const down = get('dir') === 'down';
+const [shown, kinds, assets, total] = await Promise.all([chosenColumns(user.username, tech), categoryCounts(), listAssets(filters, PER_PAGE, (page - 1) * PER_PAGE, orderBy(sort, down)), countAssets(filters)]);
+const facts = shown.some((key) => (columns[key] as Column).device || key === 'name' || key === 'manufacturer' || key === 'model')
+  ? await deviceFacts(assets.flatMap((a) => a.hostname ?? []), tech && shown.includes('signedin'))
+  : undefined;
+const heading = (key: ColumnKey | 'tag') => {
+  const next = new URLSearchParams(params);
+  next.delete('page');
+  next.set('sort', key);
+  if (sort === key && !down) next.set('dir', 'down');
+  else next.delete('dir');
+  return `?${next}`;
+};
+const order = (key: string) => (sort === key || (!sort && key === 'tag') ? (down ? 'descending' : 'ascending') : undefined);
+// The chosen ones first, in order, then the rest.
+const choices = [...shown, ...allowedColumns(tech).filter((key) => !shown.includes(key))];
 const link = (to: number) => {
   const next = new URLSearchParams(params);
   next.set('page', String(to));
@@ -25,7 +44,6 @@ const only = (category: string) => {
   return `?${next}`;
 };
 const headings: Record<string, string> = { leavers: 'Held by leavers', overdue: 'Overdue', warranty: 'Warranties ending soon' };
-const tech = can(user, 'Technician');
 ---
 <Layout title="Assets" section="Assets">
   <div class="row between">
@@ -43,21 +61,40 @@ const tech = can(user, 'Technician');
     <label class="field">Status<select name="status" data-submit-on-change><option value="">Any status</option>{Object.entries(statuses).map(([key, name]) => <option value={key} selected={key === filters.status}>{name}</option>)}</select></label>
     <label class="field">Category<select name="category" data-submit-on-change><option value="">All categories</option>{categories.map((c) => <option selected={c === filters.category}>{c}</option>)}</select></label>
   </form>
+  <details class="choose-columns">
+    <summary>Columns</summary>
+    <form method="post" action="/columns" class="stack">
+      <input type="hidden" name="back" value={params.toString()} />
+      <p>Tick what you want to see, and drag or use the arrows to change the order. This is only for you, wherever you sign in.</p>
+      <ol data-columns>
+        {choices.map((key) => (
+          <li draggable="true">
+            <label><input type="checkbox" name="column" value={key} checked={shown.includes(key)} />{columns[key].name}</label>
+            <span><button type="button" data-move="up" aria-label={`Move ${columns[key].name} earlier`}>↑</button><button type="button" data-move="down" aria-label={`Move ${columns[key].name} later`}>↓</button></span>
+          </li>
+        ))}
+      </ol>
+      <div class="row"><button class="button">Save columns</button><button class="button line" name="action" value="reset">Back to the usual ones</button></div>
+    </form>
+  </details>
   {assets.length === 0 ? <p>No assets match. {params.size > 0 && <a href="/assets">Show all assets</a>}</p> : (
     <form action="/labels">
       {tech && <div class="row between selection" data-selection><b>Tick assets to print their labels</b><button class="button yellow">Print labels</button></div>}
       <div class="scroll">
-        <table class="stackable">
-          <thead><tr><th>{tech && <input type="checkbox" data-select-all aria-label="Select all on this page" />}</th><th>Tag</th><th>Asset</th><th>Category</th><th>With</th><th>Status</th></tr></thead>
+        <table class="stackable assets">
+          <thead>
+            <tr>
+              <th>{tech && <input type="checkbox" data-select-all aria-label="Select all on this page" />}</th>
+              <th aria-sort={order('tag')}><a href={heading('tag')}>Tag</a></th>
+              {shown.map((key) => <th aria-sort={order(key)}>{(columns[key] as Column).sort ? <a href={heading(key)}>{columns[key].name}</a> : columns[key].name}</th>)}
+            </tr>
+          </thead>
           <tbody>
             {assets.map((a) => (
               <tr>
                 <td>{tech && <input type="checkbox" name="tag" value={a.tag} aria-label={`Select ${a.tag}`} />}</td>
                 <td><a class="plate" href={`/assets/${encodeURIComponent(a.tag)}`}>{a.tag}</a></td>
-                <td><b>{a.name}</b><small>{a.hostname ?? a.serial}</small></td>
-                <td>{a.category}</td>
-                <td>{a.holder ?? 'Nobody'}<small>{a.location}</small></td>
-                <td><Status asset={a} /></td>
+                {shown.map((key) => <td data-label={columns[key].name}><AssetCell asset={a} column={key} facts={a.hostname ? facts?.get(a.hostname.toLowerCase()) : undefined} /></td>)}
               </tr>
             ))}
           </tbody>

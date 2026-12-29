@@ -160,3 +160,38 @@ if (search) {
   document.addEventListener('click', (event) => search.contains(event.target) || (panel.hidden = true));
   search.addEventListener('focusout', (event) => event.relatedTarget && !search.contains(event.relatedTarget) && (panel.hidden = true));
 }
+
+// Put the columns of the asset list in order, by dragging or with the arrows.
+const columnList = document.querySelector('[data-columns]');
+if (columnList) {
+  let dragged;
+  columnList.addEventListener('dragstart', (event) => {
+    dragged = event.target.closest('li');
+    dragged.classList.add('dragging');
+    event.dataTransfer.effectAllowed = 'move';
+  });
+  columnList.addEventListener('dragover', (event) => {
+    if (!dragged) return;
+    event.preventDefault();
+    const over = event.target.closest('li');
+    if (!over || over === dragged) return;
+    const items = [...columnList.children];
+    if (items.indexOf(over) > items.indexOf(dragged)) over.after(dragged);
+    else over.before(dragged);
+  });
+  columnList.addEventListener('drop', (event) => event.preventDefault());
+  columnList.addEventListener('dragend', () => {
+    dragged?.classList.remove('dragging');
+    dragged = undefined;
+  });
+  columnList.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-move]');
+    if (!button) return;
+    const item = button.closest('li');
+    const other = button.dataset.move === 'up' ? item.previousElementSibling : item.nextElementSibling;
+    if (!other) return;
+    if (button.dataset.move === 'up') other.before(item);
+    else other.after(item);
+    button.focus();
+  });
+}

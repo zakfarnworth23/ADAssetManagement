@@ -363,18 +363,53 @@ export async function computerLogon(computerId: number | undefined): Promise<Log
   );
   if (!row) return undefined;
   const real = async (account: string) => {
-    const username = account.replace(/^.*\\/, '').replace(/@.*$/, '');
+    const username = accountName(account);
     const person = await one<{ name: string }>('SELECT name FROM people WHERE lower(username) = lower(?) ORDER BY active DESC', [username]);
     return person ? `${person.name} (${username})` : account;
   };
-  // Computers report every half hour. One that has missed that is off, asleep or away.
-  const on = Date.now() - Date.parse(row.seen_at) < 40 * 60_000;
-  const users: { name: string; since: string }[] = on ? JSON.parse(row.users) : [];
+  const users: { name: string; since: string }[] = isOn(row.seen_at) ? JSON.parse(row.users) : [];
   return {
     now: await Promise.all(users.map(async (u) => ({ ...u, name: await real(u.name) }))),
     last: row.last_user ? { name: await real(row.last_user), at: row.last_at } : undefined,
   };
 }
+
+export interface DeviceFacts {
+  data?: Inventory;
+  at?: string;
+  os: string | null;
+  user?: string;
+  signedIn: boolean;
+}
+
+/** What several computers said about themselves, for a page of the asset list. */
+export async function deviceFacts(hostnames: string[], withUsers: boolean) {
+  const facts = new Map<string, DeviceFacts>();
+  if (!hostnames.length) return facts;
+  const marks = hostnames.map(() => 'lower(?)').join(', ');
+  const found = await all<{ name: string; os: string | null; data: string | null; at: string | null; users: string | null; last_user: string | null; seen_at: string | null }>(
+    `SELECT c.name, c.os, i.data, i.at, l.users, l.last_user, l.seen_at FROM computers c
+     LEFT JOIN inventory i ON i.computer_id = c.id LEFT JOIN logons l ON l.computer_id = c.id
+     WHERE c.active = 1 AND lower(c.name) IN (${marks})`,
+    hostnames,
+  );
+  for (const row of found) {
+    const now: { name: string }[] = withUsers && row.seen_at && isOn(row.seen_at) ? JSON.parse(row.users ?? '[]') : [];
+    const account = withUsers ? (now[0]?.name ?? row.last_user) : null;
+    facts.set(row.name.toLowerCase(), {
+      data: row.data ? JSON.parse(row.data) : undefined,
+      at: row.at ?? undefined,
+      os: row.os,
+      user: account ? accountName(account) : undefined,
+      signedIn: now.length > 0,
+    });
+  }
+  return facts;
+}
+
+// Computers report every half hour. One that has missed that is off, asleep or away.
+const isOn = (seenAt: string) => Date.now() - Date.parse(seenAt) < 40 * 60_000;
+const accountName = (account: string) => account.replace(/^.*\\/, '').replace(/@.*$/, '');
 
 export async function computerDetails(computerId: number | undefined): Promise<(Details & { waiting: boolean }) | undefined> {
   if (!computerId) return undefined;

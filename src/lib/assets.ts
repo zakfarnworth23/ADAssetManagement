@@ -90,9 +90,9 @@ function where(filters: Filters) {
   return { sql: parts.length ? ` WHERE ${parts.join(' AND ')}` : '', args };
 }
 
-export async function listAssets(filters: Filters = {}, limit = 1_000_000, offset = 0) {
+export async function listAssets(filters: Filters = {}, limit = 1_000_000, offset = 0, order = 'a.tag') {
   const { sql, args } = where(filters);
-  return all<Asset>(`${select}${sql} ORDER BY a.tag LIMIT ? OFFSET ?`, [...args, limit, offset]);
+  return all<Asset>(`${select}${sql} ORDER BY ${order} LIMIT ? OFFSET ?`, [...args, limit, offset]);
 }
 
 export async function countAssets(filters: Filters = {}) {

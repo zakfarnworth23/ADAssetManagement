@@ -19,6 +19,7 @@ const access: Record<string, [view: Role | 'anyone' | 'nobody', submit: Role | '
   '/': ['Viewer', 'nobody'],
   '/scan': ['Viewer', 'nobody'],
   '/assets': ['Viewer', 'nobody'],
+  '/columns': ['nobody', 'Viewer'],
   '/assets/new': ['Technician', 'Technician'],
   '/assets/[tag]': ['Viewer', 'Technician'],
   '/assets/[tag]/edit': ['Technician', 'Technician'],

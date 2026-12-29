@@ -1,0 +1,37 @@
+---
+import Status from './Status.astro';
+import type { DeviceFacts } from '../lib/agent.ts';
+import { showDate, type Asset } from '../lib/assets.ts';
+import { brandOf } from '../lib/brands.ts';
+import type { ColumnKey } from '../lib/columns.ts';
+import { showBytes } from '../lib/inventory.ts';
+
+interface Props { asset: Asset; column: ColumnKey; facts?: DeviceFacts }
+const { asset: a, column, facts } = Astro.props;
+const data = facts?.data;
+const drive = data?.volumes?.find((v) => v.letter === 'C:') ?? data?.volumes?.[0];
+const free = drive?.bytes && drive.free !== undefined ? Math.round((100 * drive.free) / drive.bytes) : undefined;
+const brand = brandOf(a.manufacturer ?? data?.manufacturer) ?? brandOf(a.name);
+const plain: Partial<Record<ColumnKey, string | number | null | undefined>> = {
+  category: a.category, location: a.location, hostname: a.hostname, serial: a.serial, model: a.model ?? data?.model, supplier: a.supplier, id: a.id,
+  due: showDate(a.due_at), warranty: showDate(a.warranty_until), bought: showDate(a.purchase_date),
+  cost: a.cost?.toLocaleString('en-GB', { style: 'currency', currency: 'GBP' }),
+  system: data?.os?.name?.replace(/^Microsoft /, '') ?? facts?.os,
+  processor: data?.cpu?.name?.replace(/\((R|TM|C)\)/gi, '').replace(/ CPU.*| @.*/, ''),
+  memory: showBytes(data?.memory?.bytes, 1024),
+  read: facts?.at && showDate(facts.at.slice(0, 10)),
+};
+---
+{column === 'name' ? (
+  <div class="device-name">
+    {brand && <svg viewBox="0 0 24 24" role="img" aria-label={brand.name} fill={brand.colour}><path d={brand.path} /></svg>}
+    <a href={`/assets/${encodeURIComponent(a.tag)}`}>{a.name}</a>
+  </div>
+) : column === 'status' ? <Status asset={a} />
+: column === 'holder' ? (a.holder ?? <span class="none">Nobody</span>)
+: column === 'manufacturer' ? (a.manufacturer ?? data?.manufacturer ?? <span class="none">–</span>)
+: column === 'signedin' ? (facts?.user ? <span class="who-now"><span class:list={['dot', { on: facts.signedIn }]}></span>{facts.user}<span class="hidden">{facts.signedIn ? ' is signed in' : ' was last'}</span></span> : <span class="none">–</span>)
+: column === 'battery' ? (data?.battery?.health !== undefined ? <span class:list={{ warn: data.battery.health < 60 }}>{Math.min(100, Math.round(data.battery.health))}%</span> : <span class="none">–</span>)
+: column === 'storage' ? (free !== undefined ? <span class:list={{ warn: free < 10 }}>{showBytes(drive!.free, 1024)} ({free}%)</span> : <span class="none">–</span>)
+: column === 'encrypted' ? (data?.security?.encrypted !== undefined ? <span class:list={{ warn: !data.security.encrypted }}>{data.security.encrypted ? 'Yes' : 'No'}</span> : <span class="none">–</span>)
+: (plain[column] || <span class="none">–</span>)}

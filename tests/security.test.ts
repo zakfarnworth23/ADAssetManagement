@@ -538,3 +538,28 @@ test('the search preview finds devices and filters by kind', async () => {
   assert.ok((await find('q=a')).assets.length <= 6);
   assert.deepEqual(Object.keys((await find('q=auto-1')).assets[0]).sort(), ['category', 'detail', 'id', 'name', 'status', 'tag']);
 });
+
+test('each person chooses and sorts their own columns, and nothing else gets in', async () => {
+  const technician = await as('Technician');
+  const heads = async (browser: Browser, query = '') => [...(await browser.get(`/assets${query}`)).body.matchAll(/data-label="([^"]+)"/g)].map((m) => m[1]);
+  const first = async (browser: Browser, query = '') => [...new Set(await heads(browser, query))];
+  assert.deepEqual(await first(technician), ['Device', 'Kind', 'With', 'Location', 'Status']);
+  const choose = (browser: Browser, keys: string[], back = '') => browser.post('/columns', new URLSearchParams([...keys.map((k) => ['column', k]), ['back', back]]).toString());
+  const saved = await choose(technician, ['battery', 'name', 'signedin', 'battery', 'a.tag; DROP TABLE assets', '__proto__'], 'q=AUTO&x=//evil.example');
+  assert.equal(saved.location, '/assets?q=AUTO&x=%2F%2Fevil.example');
+  assert.deepEqual(await first(technician), ['Battery health', 'Device', 'Signed in']);
+  assert.match((await technician.get('/assets?q=AUTO-1')).body, /88%/);
+
+  // The same person as a Viewer keeps their layout, without the personal column.
+  const viewer = await as('Viewer');
+  assert.deepEqual(await first(viewer), ['Battery health', 'Device']);
+  await choose(viewer, ['signedin']);
+  assert.deepEqual(await first(viewer), ['Device', 'Kind', 'With', 'Location', 'Status'], 'a Viewer cannot choose who is signed in');
+
+  const tags = async (query: string) => [...(await technician.get(`/assets?${query}`)).body.matchAll(/class="plate" href="[^"]+">([^<]+)</g)].map((m) => m[1]);
+  const up = await tags('sort=id');
+  assert.deepEqual(await tags('sort=id&dir=down'), [...up].reverse());
+  for (const sort of ['tag', 'name', 'category', 'status', 'holder', 'due', 'location', 'hostname', 'manufacturer', 'model', 'serial', 'warranty', 'bought', 'cost', 'supplier', 'battery', "a.id; DROP TABLE assets", 'constructor']) {
+    assert.equal((await tags(`sort=${encodeURIComponent(sort)}&dir=down`)).length, up.length, sort);
+  }
+});
