@@ -529,6 +529,24 @@ test('who is signed in is shown only to those who may see it, and goes stale', a
   assert.ok(!(await page()).includes('<script>alert(2)'));
 });
 
+test('opening a device asks that computer how it is, but not too often', async () => {
+  const asked = async () => JSON.parse((await new Browser().send('POST', '/api/report', { body: gzipSync(JSON.stringify({ items: [] })), headers: { Authorization: `Bearer ${inbox}` } })).body).refresh;
+  const tag = String((await db.execute("SELECT tag FROM assets WHERE hostname = 'AUTO-1'"))[0].tag);
+  const technician = await as('Technician');
+  await db.execute('DELETE FROM refreshes');
+  await technician.get(`/assets/${tag}`);
+  assert.deepEqual(await asked(), [], 'it has only just answered');
+  await db.execute("UPDATE inventory SET at = '2026-12-01T00:00:00.000Z'");
+  await (await as('Viewer')).get(`/assets/${tag}`);
+  assert.deepEqual(await asked(), [], 'a Viewer cannot make computers do anything');
+  assert.match((await technician.get(`/assets/${tag}`)).body, /data-device="waiting"[\s\S]*Checking with this computer now/);
+  assert.deepEqual(await asked(), ['AUTO-1']);
+  await db.execute("UPDATE refreshes SET at = '2026-12-01T00:00:00.000Z'");
+  assert.match((await technician.get(`/assets/${tag}`)).body, /No answer, so it is probably off/);
+  await new Browser().send('POST', '/api/report', { body: gzipSync(JSON.stringify({ items: [{ computer: 'AUTO-1', data: { model: 'New', form: 'Laptop', battery: { health: 88 } } }] })), headers: { Authorization: `Bearer ${inbox}` } });
+  assert.match((await technician.get(`/assets/${tag}`)).body, /Read from the computer just now/);
+});
+
 test('the search preview finds devices and filters by kind', async () => {
   const viewer = await as('Viewer');
   const find = async (query: string) => JSON.parse((await viewer.get(`/api/search?${query}`)).body);

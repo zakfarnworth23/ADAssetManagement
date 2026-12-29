@@ -51,7 +51,8 @@ signs in, unlocks or signs out, which shows within a minute or two, and only the
   on a domain controller. The Asset Desk installer sets it up there. It holds at most 500 MB,
   so no computer can fill the server's disk. Each computer can add a file but not see, change or delete another's. Windows records which
   computer wrote each file, and the agent ignores a file about any other computer.
-- **Refresh** in the app leaves a note there. Computers look every five minutes.
+- Opening a device's page as a Technician, or pressing **Refresh**, leaves a note there.
+  Computers look every two minutes, so the answer usually shows within 1 to 4 minutes.
 
 To change which OUs hand in details, on the domain controller:
 `.\AssetDeskAgent.ps1 -ChooseOUs`

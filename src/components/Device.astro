@@ -5,7 +5,7 @@ import { showDate, type Asset } from '../lib/assets.ts';
 import { brandOf } from '../lib/brands.ts';
 import { showBytes } from '../lib/inventory.ts';
 
-interface Props { asset: Asset; computer: Computer; details: Details & { waiting: boolean }; tech: boolean; logon?: Logon }
+interface Props { asset: Asset; computer: Computer; details: Details & { waiting: string }; tech: boolean; logon?: Logon }
 const { asset, computer, details: { data, at, waiting }, tech, logon } = Astro.props;
 const { os, cpu, memory, security, battery } = data;
 const maker = data.manufacturer ?? asset.manufacturer;
@@ -20,6 +20,8 @@ const ago = (iso: string) => {
   return minutes < 2880 ? `${Math.round(minutes / 60)} hours ago` : `${Math.round(minutes / 1440)} days ago`;
 };
 const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
+// A computer that is on answers within a few minutes. After that, it is probably off.
+const checking = waiting && Date.now() - Date.parse(waiting) < 10 * 60_000;
 const day = (iso?: string) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? showDate(iso.slice(0, 10)) : '');
 const upDays = os?.started ? Math.floor((Date.now() - Date.parse(os.started)) / 86_400_000) : 0;
 
@@ -45,7 +47,7 @@ const facts = [
   ['Last restarted', os?.started && `${day(os.started)}${upDays > 0 ? ` (${upDays} ${upDays === 1 ? 'day' : 'days'} ago)` : ''}`],
 ].filter(([, value]) => value);
 ---
-<section class="device">
+<section class="device" data-device={waiting && at ? 'waiting' : ''}>
   <div class="device-top">
     <div class="maker">
       {brand ? <svg class="logo" viewBox="0 0 24 24" role="img" aria-label={brand.name} fill={brand.colour}><path d={brand.path} /></svg> : maker && <span class="wordmark">{maker}</span>}
@@ -88,7 +90,7 @@ const facts = [
     </details>
   )}
   <div class="row between device-foot">
-    <span class="muted">{waiting ? 'Asked for fresh details. They arrive within about 10 minutes, or when the computer is next on.' : at ? `Read from the computer ${ago(at)}` : agent ? 'No hardware details yet. They arrive once this computer has the Asset Desk inventory policy.' : 'Connect the agent to read hardware details.'}</span>
-    {tech && <form method="post" action="/refresh"><input type="hidden" name="tag" value={asset.tag} /><button class="button line" disabled={waiting}>{waiting ? 'Waiting' : 'Refresh'}</button></form>}
+    <span class="muted">{checking ? <><span class="spinner" aria-hidden="true"></span>Checking with this computer now. This page updates by itself, usually in 1 to 4 minutes.{at && ` Last read ${ago(at)}.`}</> : waiting ? `No answer, so it is probably off. It will answer when it is next on.${at ? ` Last read ${ago(at)}.` : ''}` : at ? `Read from the computer ${ago(at)}` : agent ? 'No hardware details yet. They arrive once this computer has the Asset Desk inventory policy.' : 'Connect the agent to read hardware details.'}</span>
+    {tech && <form method="post" action="/refresh"><input type="hidden" name="tag" value={asset.tag} /><button class="button line" disabled={Boolean(waiting)}>{waiting ? 'Waiting' : 'Refresh'}</button></form>}
   </div>
 </section>

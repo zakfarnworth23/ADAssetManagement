@@ -411,13 +411,24 @@ export async function deviceFacts(hostnames: string[], withUsers: boolean) {
 const isOn = (seenAt: string) => Date.now() - Date.parse(seenAt) < 40 * 60_000;
 const accountName = (account: string) => account.replace(/^.*\\/, '').replace(/@.*$/, '');
 
-export async function computerDetails(computerId: number | undefined): Promise<(Details & { waiting: boolean }) | undefined> {
+export async function computerDetails(computerId: number | undefined): Promise<(Details & { waiting: string }) | undefined> {
   if (!computerId) return undefined;
-  const [saved, waiting] = await Promise.all([
+  const [saved, asked] = await Promise.all([
     one<{ data: string; at: string }>('SELECT data, at FROM inventory WHERE computer_id = ?', [computerId]),
-    one('SELECT 1 AS x FROM refreshes WHERE computer_id = ?', [computerId]),
+    one<{ at: string }>('SELECT at FROM refreshes WHERE computer_id = ?', [computerId]),
   ]);
-  return { data: saved ? JSON.parse(saved.data) : {}, at: saved?.at ?? '', waiting: Boolean(waiting) };
+  return { data: saved ? JSON.parse(saved.data) : {}, at: saved?.at ?? '', waiting: asked?.at ?? '' };
+}
+
+/**
+ * Someone opened this device's page, so ask the computer how it is now, including who is signed in.
+ * Not if it answered in the last few minutes, or has never answered: that one may not have the policy.
+ */
+export async function askOnOpening(computerId: number, details: Details & { waiting: string }) {
+  if (!details.at || details.waiting || Date.now() - Date.parse(details.at) < 3 * 60_000) return details;
+  const now = new Date().toISOString();
+  await write([{ sql: 'INSERT INTO refreshes (computer_id, at) VALUES (?, ?) ON CONFLICT(computer_id) DO NOTHING', args: [computerId, now] }]);
+  return { ...details, waiting: now };
 }
 
 /** Ask for fresh details of one computer or, with no name, of Active Directory and every computer. */

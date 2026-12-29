@@ -195,3 +195,25 @@ if (columnList) {
     button.focus();
   });
 }
+
+// While a computer is being asked how it is, look for its answer and show it without reloading the page.
+if (document.querySelector('[data-device="waiting"]')) {
+  let tries = 0;
+  const look = setInterval(async () => {
+    if (++tries > 45) return clearInterval(look);
+    if (document.hidden) return;
+    try {
+      const response = await fetch(location.pathname);
+      if (response.redirected || !response.ok) return clearInterval(look);
+      const fresh = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector('.device');
+      const old = document.querySelector('.device');
+      if (!fresh || !old) return;
+      const open = old.querySelector('details')?.open;
+      old.replaceWith(fresh);
+      if (open && fresh.querySelector('details')) fresh.querySelector('details').open = true;
+      if (fresh.dataset.device !== 'waiting') clearInterval(look);
+    } catch {
+      // The server is away for a moment. Try again next time.
+    }
+  }, 15_000);
+}

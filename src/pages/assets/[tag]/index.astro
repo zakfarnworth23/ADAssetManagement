@@ -3,7 +3,7 @@ import Layout from '../../../layouts/Layout.astro';
 import Label from '../../../components/Label.astro';
 import Status from '../../../components/Status.astro';
 import Device from '../../../components/Device.astro';
-import { computerDetails, computerLogon, computerNamed } from '../../../lib/agent.ts';
+import { askOnOpening, computerDetails, computerLogon, computerNamed } from '../../../lib/agent.ts';
 import { assignAsset, FormError, getAsset, history, setStatus, showDate, showTime, statuses } from '../../../lib/assets.ts';
 import { can } from '../../../lib/auth.ts';
 
@@ -26,8 +26,9 @@ if (Astro.request.method === 'POST') {
   }
 }
 const [events, computer] = await Promise.all([history(asset.id), computerNamed(asset.hostname)]);
-const hardware = await computerDetails(computer?.id);
 const tech = can(Astro.locals.user, 'Technician');
+const saved = await computerDetails(computer?.id);
+const hardware = saved && computer && tech && Astro.request.method === 'GET' ? await askOnOpening(computer.id, saved) : saved;
 const logon = tech ? await computerLogon(computer?.id) : undefined;
 const details = [
   ['Category', asset.category],
