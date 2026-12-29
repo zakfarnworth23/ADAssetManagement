@@ -131,6 +131,9 @@ Assert ($sent[1].roles.Admin -eq 'someone' -and $filter -match 'Desk \\28IT\\29,
 $xml = [xml](New-TaskXml '\\corp.test\SYSVOL\x\Get-DeviceDetails.ps1' '\\dc01.corp.test\AssetDesk$' $true)
 $task = $xml.ScheduledTasks.TaskV2.Properties.Task.OuterXml -replace '<Task version="1.2">', '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">' -replace '<UserId>.*?</UserId><LogonType>S4U</LogonType>', '<UserId>S-1-5-18</UserId>'
 $registered = Register-ScheduledTask -TaskName 'policy test' -Xml $task
+$kinds = @($registered.Triggers | ForEach-Object { $_.CimClass.CimClassName })
+Assert ($kinds -contains 'MSFT_TaskLogonTrigger' -and $kinds -contains 'MSFT_TaskEventTrigger' -and @($kinds -eq 'MSFT_TaskSessionStateChangeTrigger').Count -eq 3) "it runs when someone signs in, unlocks, connects or signs out ($($kinds.Count) triggers)"
+Assert ((New-TaskXml 'x' 'y' $false) -notmatch 'LogonTrigger|EventTrigger|SessionStateChange|-Users') 'but not where nobody chose to show who is signed in'
 Assert ($registered.Actions[0].Arguments -match '-Share "\\\\dc01\.corp\.test\\AssetDesk\$" -Users$') 'Windows accepts the scheduled task in the policy'
 
 # --- The domain tree ---

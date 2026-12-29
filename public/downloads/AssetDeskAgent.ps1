@@ -36,7 +36,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Version = '1.2.0'
+$Version = '1.3.0'
 $TaskName = 'Asset Desk Agent'
 $ProgramFolder = Join-Path $env:ProgramFiles 'AssetDesk'
 $DataFolder = Join-Path $env:ProgramData 'AssetDesk'
@@ -423,9 +423,18 @@ function New-TaskXml([string]$Script, [string]$Share, [bool]$Users) {
     $e = { param($t) [Security.SecurityElement]::Escape($t) }
     $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$Script`" -Share `"$Share`"$(if ($Users) { ' -Users' })"
     $now = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    $moments = ''
+    if ($Users) {
+        # Also run when someone signs in, unlocks, connects or signs out, so the app knows soon after. The
+        # short wait lets the desktop open first. Windows logs event 7002 when someone signs out.
+        $signOut = & $e '<QueryList><Query Id="0" Path="System"><Select Path="System">*[System[Provider[@Name="Microsoft-Windows-Winlogon"] and EventID=7002]]</Select></Query></QueryList>'
+        $moments = '<LogonTrigger><Enabled>true</Enabled><Delay>PT20S</Delay></LogonTrigger>'
+        foreach ($change in 'SessionUnlock', 'ConsoleConnect', 'RemoteConnect') { $moments += "<SessionStateChangeTrigger><Enabled>true</Enabled><Delay>PT10S</Delay><StateChange>$change</StateChange></SessionStateChangeTrigger>" }
+        $moments += "<EventTrigger><Enabled>true</Enabled><Subscription>$signOut</Subscription><Delay>PT10S</Delay></EventTrigger>"
+    }
     @"
 <?xml version="1.0" encoding="utf-8"?>
-<ScheduledTasks clsid="{CC63F200-7309-4ba0-B154-A71CD118DBCC}"><TaskV2 clsid="{D8896631-B747-47a7-84A6-C155337F3BC8}" name="$PolicyName" image="2" changed="$now" uid="{$([guid]::NewGuid().ToString().ToUpper())}" userContext="0" removePolicy="0"><Properties action="U" name="$PolicyName" runAs="NT AUTHORITY\System" logonType="S4U"><Task version="1.2"><RegistrationInfo><Author>Asset Desk</Author><Description>Reads this computer's hardware details for the asset register.</Description></RegistrationInfo><Principals><Principal id="Author"><UserId>NT AUTHORITY\System</UserId><LogonType>S4U</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals><Settings><IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><ExecutionTimeLimit>PT10M</ExecutionTimeLimit><Priority>7</Priority></Settings><Triggers><TimeTrigger><Enabled>true</Enabled><StartBoundary>2026-01-01T00:00:00</StartBoundary><RandomDelay>PT1M</RandomDelay><Repetition><Interval>PT5M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition></TimeTrigger></Triggers><Actions Context="Author"><Exec><Command>%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe</Command><Arguments>$(& $e $arguments)</Arguments></Exec></Actions></Task></Properties></TaskV2></ScheduledTasks>
+<ScheduledTasks clsid="{CC63F200-7309-4ba0-B154-A71CD118DBCC}"><TaskV2 clsid="{D8896631-B747-47a7-84A6-C155337F3BC8}" name="$PolicyName" image="2" changed="$now" uid="{$([guid]::NewGuid().ToString().ToUpper())}" userContext="0" removePolicy="0"><Properties action="U" name="$PolicyName" runAs="NT AUTHORITY\System" logonType="S4U"><Task version="1.2"><RegistrationInfo><Author>Asset Desk</Author><Description>Reads this computer's hardware details for the asset register.</Description></RegistrationInfo><Principals><Principal id="Author"><UserId>NT AUTHORITY\System</UserId><LogonType>S4U</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals><Settings><IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><ExecutionTimeLimit>PT10M</ExecutionTimeLimit><Priority>7</Priority></Settings><Triggers><TimeTrigger><Enabled>true</Enabled><StartBoundary>2026-01-01T00:00:00</StartBoundary><RandomDelay>PT1M</RandomDelay><Repetition><Interval>PT5M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition></TimeTrigger>$moments</Triggers><Actions Context="Author"><Exec><Command>%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe</Command><Arguments>$(& $e $arguments)</Arguments></Exec></Actions></Task></Properties></TaskV2></ScheduledTasks>
 "@
 }
 

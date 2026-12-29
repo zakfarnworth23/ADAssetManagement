@@ -42,8 +42,8 @@ settings, and hands them in once a day. It does not read files or
 installed programs.
 
 It can also show who is signed in to each computer, or was last. The agent asks before turning
-this on, because it is personal data: tell your staff and pupils. Computers report a change within
-about five minutes, and only the latest is kept, not a history. Technicians and Admins see it.
+this on, because it is personal data: tell your staff and pupils. Computers report when someone
+signs in, unlocks or signs out, which shows within a minute or two, and only the latest is kept, not a history. Technicians and Admins see it.
 
 - The script is in the policy's folder in SYSVOL, where only domain administrators can
   change it. Its source is `agent/Get-DeviceDetails.ps1`.
