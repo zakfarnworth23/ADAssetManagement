@@ -46,3 +46,10 @@
   impact assessment and check their agreements first.
 - Back up the database, and update packages (`npm outdated`, `npm audit`) regularly.
 - Have it independently tested before relying on it for real data.
+
+## Scanning the code
+
+Every change runs `tests/lint.ps1`, which checks each PowerShell script with two free tools: Microsoft's
+PSScriptAnalyzer, and InjectionHunter for command injection. A new problem fails the check. The few
+findings a person has read and accepted are listed in that file, with the reason. Semgrep scans the
+rest of the code, from its own website.

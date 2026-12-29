@@ -23,7 +23,7 @@
             $stream.AuthenticateAsClient($name, $null, [Security.Authentication.SslProtocols]::Tls12, $false)
             New-Object Security.Cryptography.X509Certificates.X509Certificate2 $stream.RemoteCertificate
         }
-        catch { }
+        catch { Write-Verbose "LDAPS is not answering yet: $_" }
         finally { $tcp.Close() }
     }
 

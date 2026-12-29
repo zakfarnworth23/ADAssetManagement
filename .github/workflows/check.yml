@@ -33,6 +33,7 @@ jobs:
       - run: sudo tests/samba.sh /tmp/dc
       - run: npm run test:ad
         env: { TEST_SAMBA_CERT: /tmp/dc/cert.pem }
+      - run: pwsh tests/lint.ps1
       - run: pwsh tests/agent.test.ps1
 
   windows:
