@@ -61,8 +61,8 @@ const state = agent && agentState(agent.version);
       <h2>{agent ? 'Update the agent' : 'Install on a domain controller'}</h2>
       <p>In PowerShell as administrator, on the domain controller:</p>
       <code>{AGENT_COMMAND}</code>
-      {agent ? <p>It keeps your token and OUs, so it asks nothing. To set it up from the start, make a new token and follow <b>docs/windows.md</b>.</p> : <p>Choose <b>New token</b> first, and paste it when asked. The address it asks for is <b>{publicUrl().origin}</b></p>}
-      <p class="muted">It comes from GitHub and is checked, never from this server, so a break-in here can’t reach your domain controller. Never run a command there that points at this site.</p>
+      {agent ? <p>It keeps your token and OUs, so it asks nothing. To start again, run <b>AssetDeskAgent.ps1 -Uninstall</b> there, make a new token, then run this.</p> : <p>Choose <b>New token</b> first, and paste it when asked. The address it asks for is <b>{publicUrl().origin}</b></p>}
+      <p class="muted">It comes from GitHub and is checked, never from this server, so a break-in here can’t use it to reach your domain controller. Never run a command there that points at this site.</p>
       {token && <div role="status"><b>New token. Copy it now, because it is not shown again:</b><code>{token}</code></div>}
       <div class="row">
         <a class="button yellow" href={`https://github.com/${REPOSITORY}/releases/latest`}>Agent on GitHub</a>
