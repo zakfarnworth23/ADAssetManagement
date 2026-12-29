@@ -72,7 +72,11 @@ Assert ((Get-WarrantyEnd) -eq '2027-03-31') 'it reads the date Lenovo keeps'
 Add-Stand 'root' 'dcim'
 Add-Stand 'root\dcim' 'sysman' 'DCIM_AssetWarrantyInformation' '20280630120000.000000+000' 'DateTime'
 Assert ((Get-WarrantyEnd) -eq '2028-06-30') 'and the date Dell keeps, choosing the later one'
-Assert ((Get-Details).warrantyEnds -eq '2028-06-30') 'and hands it in with the other details'
+Remove-Item "$env:ProgramData\AssetDesk\device.json" -Force
+Get-ChildItem "$DevicesFolder\inbox" | Remove-Item -Force
+& $who
+$handed = Get-ChildItem "$DevicesFolder\inbox" -Filter *.json | Get-Content -Raw | ConvertFrom-Json
+Assert ($handed.warrantyEnds -eq '2028-06-30') 'and hands it in with the other details'
 
 # On its watch, it answers a request within seconds.
 Get-ChildItem "$DevicesFolder\inbox" | Remove-Item -Force
