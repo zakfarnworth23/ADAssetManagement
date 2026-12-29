@@ -17,6 +17,10 @@
   ask it for one thing: to read Active Directory again now. Where computers send their details
   and which groups it reports on are shown when it is installed, and the app can't change them
   afterwards.
+- **A break-in on the app server stops there.** It gives out no scripts for anyone to run. The agent
+  and the remote control helper come from GitHub releases, and are checked against the SHA-256 that
+  GitHub recorded. The agent refuses a changed or older version, and asks before it watches other
+  groups than the ones it was installed with.
 - **Access ends quickly.** With AD sign-in, someone removed from a group is signed out, or
   loses the higher role, within a few minutes. The agent's answer can only take access away.
 - **No account can log in to every computer.** Each computer reads itself and hands the
@@ -38,6 +42,8 @@
   Entra ID.
 - With Entra ID, removing someone's role takes effect at their next sign-in, up to eight
   hours later. To cut them off now, use **Audit log > Sign everyone out**.
+- Whoever controls the GitHub repository, or the guide's website, controls what administrators run.
+  Require MFA on both, and keep the owners few.
 - Anyone with the Supabase, Vercel or GitHub accounts, or admin rights on an IIS server, controls the app and can alter
   its data, audit log included. Use MFA and few owners.
 - The audit log records that remote control was *requested*. Windows event logs show

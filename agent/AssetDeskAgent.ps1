@@ -15,7 +15,13 @@
   outgoing connections. The web app can ask it for one thing: to read Active Directory again
   now. No computer sends anything to a domain controller.
 
-  Update it, keeping the token and OUs:  .\AssetDeskAgent.ps1 -Update
+  Update it, keeping the token and OUs:
+
+    & 'C:\Program Files\AssetDesk\AssetDeskAgent.ps1' -Update
+
+  That gets the latest release from GitHub and checks it. It never takes code from the app
+  server. Without internet access here, copy a newer script over and run that with -Update.
+
   Choose the OUs again with:  .\AssetDeskAgent.ps1 -ChooseOUs
   Remove it with:             .\AssetDeskAgent.ps1 -Uninstall
 .PARAMETER UserOU
@@ -36,7 +42,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Version = '1.5.0'
+$Version = '1.6.0'
+# The only place updates come from. Never the app server: a break-in there must not reach this one.
+$Repository = 'zakfarnworth23/ADAssetManagement'
 $TaskName = 'Asset Desk Agent'
 $ProgramFolder = Join-Path $env:ProgramFiles 'AssetDesk'
 $DataFolder = Join-Path $env:ProgramData 'AssetDesk'
@@ -536,6 +544,17 @@ function Set-AppFacts($Config) {
     $Config.Groups = $about.groups
 }
 
+# The same, for an agent that already has groups. The app may not change them without a yes from here.
+function Update-AppFacts($Config) {
+    $before = $Config.Groups
+    Set-AppFacts $Config
+    $changed = @('Admin', 'Technician', 'Viewer' | Where-Object { "$($before.$_)" -ne "$($Config.Groups.$_)" })
+    if (-not $changed) { return }
+    Write-Host "`nThe app now names other groups. The agent would tell it who is in them:" -ForegroundColor Yellow
+    $changed | ForEach-Object { Write-Host "  $_`: $($Config.Groups.$_)" }
+    if ((Read-Host 'Did you change them on the app server? Use these groups? (y/n)') -notmatch '^y') { $Config.Groups = $before }
+}
+
 function Save-Config($Config) { $Config | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8 }
 
 # A site with a certificate of its own making is not trusted here yet. Show it, and ask.
@@ -621,10 +640,39 @@ function Register-Agent {
     Start-ScheduledTask -TaskName $TaskName
 }
 
+# Saves the agent from the latest release in a folder, once it matches what GitHub recorded when it was
+# published. Returns nothing if this one is already the latest.
+function Save-LatestAgent([string]$Folder) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $release = Invoke-RestMethod "https://api.github.com/repos/$Repository/releases/latest" -UseBasicParsing
+    $file = $release.assets | Where-Object { $_.name -eq 'AssetDeskAgent.ps1' }
+    if (-not $file -or $file.digest -notmatch '^sha256:[0-9a-f]{64}$') { throw 'The latest release has no agent. Nothing was changed.' }
+    if (-not "$($file.browser_download_url)".StartsWith("https://github.com/$Repository/releases/download/")) { throw 'The agent is not where it should be. Nothing was changed.' }
+    $new = Join-Path $Folder 'AssetDeskAgent.ps1'
+    Invoke-WebRequest $file.browser_download_url -OutFile $new -UseBasicParsing
+    if ("sha256:$((Get-FileHash $new -Algorithm SHA256).Hash.ToLower())" -ne $file.digest) { throw 'The download does not match what GitHub published. Nothing was changed.' }
+    $found = [regex]::Match((Get-Content $new -Raw), "(?m)^\`$Version = '(\d+\.\d+\.\d+)'").Groups[1].Value
+    if (-not $found) { throw 'The download is not an agent. Nothing was changed.' }
+    # Never go back to an older one, which could have a fault that was fixed since.
+    if ([version]$found -lt [version]$Version) { throw "The latest release has agent $found, which is older than this one, $Version. Nothing was changed." }
+    if ([version]$found -gt [version]$Version) { $new }
+}
+
 # A newer version over an older one. The token, OUs and addresses stay as they are.
 function Update-Agent {
     Assert-Administrator
     if (-not (Test-Path $ConfigFile)) { throw 'The agent is not installed here. Run this script with -Install.' }
+    if ($PSCommandPath -eq (Join-Path $ProgramFolder 'AssetDeskAgent.ps1')) {
+        # Only administrators can write here, so nobody can swap the file before it runs.
+        $folder = Join-Path $env:ProgramFiles "AssetDeskSetup-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        try {
+            $new = Save-LatestAgent $folder
+            if ($new) { & $new -Update } else { Write-Host "The agent is version $Version, which is the latest." }
+        }
+        finally { Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue }
+        return
+    }
     $config = Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
     if (Test-Path $StateFile) { Remove-Item $StateFile -Force }
     Register-Agent
@@ -653,7 +701,7 @@ if ($ChooseOUs) {
     $config = Get-Content $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
     # An older version did not have this one.
     if (-not $config.PSObject.Properties['Users']) { $config | Add-Member Users $false }
-    Set-AppFacts $config
+    Update-AppFacts $config
     Set-RegisterOUs $config
     Save-Config $config
     if (Test-Path $StateFile) { Remove-Item $StateFile -Force }

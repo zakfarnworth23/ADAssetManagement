@@ -10,17 +10,27 @@ controllers already have, and outgoing HTTPS to this app.
 1. In the app, open **Agent** and choose **New token**.
 2. On the domain controller, in PowerShell as administrator:
 
-       irm https://assets.school.local/agent.ps1 | iex
+       irm https://assetdesk.farnworth.org.uk/agent.ps1 | iex
 
-   If it can't trust the site, download `AssetDeskAgent.ps1` instead and run it with
-   `-Install -ServerUrl https://assets.school.local`.
+   It downloads the agent from the latest GitHub release and checks it, then asks for your app's
+   address, such as `https://assets.school.local`.
 3. If it does not know the site's certificate, it shows the fingerprint and asks.
 4. A window shows your domain as a tree. Tick the OUs whose computers belong in the
    register. You can change this later here or on the **Agent** page: the
    newest choice counts.
 5. It offers to make a Group Policy for hardware details. See below.
 
-Run the same command to update it. It keeps the token and OUs, and asks nothing.
+Run the same command to update it. It keeps the token and OUs, and asks nothing. From version 1.6.0
+the agent can also update itself, without that website:
+
+    & 'C:\Program Files\AssetDesk\AssetDeskAgent.ps1' -Update
+
+**Never run a command on a domain controller that points at the app server.** The agent and the
+remote control helper come only from GitHub, so that a break-in on the app server can't spread.
+
+If the domain controller has no internet access, download `AssetDeskAgent.ps1` from the release on
+another PC. Check that `Get-FileHash` gives the SHA-256 shown beside it on GitHub, copy it over, and
+run it there with `-Update`, or with `-Install -ServerUrl https://assets.school.local`.
 
 It checks for work every two minutes and reads Active Directory every hour, as NETWORK
 SERVICE, not as an administrator. Its log is `C:\ProgramData\AssetDesk\agent.log`. If people
@@ -67,7 +77,8 @@ details.
 
 ## Remote control
 
-On each technician's PC, as administrator:
+Download `Install-RemoteControl.ps1` from the latest GitHub release. On each technician's PC, as
+administrator:
 
     .\Install-RemoteControl.ps1 -Domain school.local
 

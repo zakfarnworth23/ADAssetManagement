@@ -23,7 +23,7 @@ test("only sensible releases, and downloads from the project's own page, are sho
 });
 
 test('the app knows which agent it carries', () => {
-  assert.match(readFileSync(new URL('../public/downloads/AssetDeskAgent.ps1', import.meta.url), 'utf8'), new RegExp(`\\$Version = '${AGENT_VERSION}'`));
+  assert.match(readFileSync(new URL('../agent/AssetDeskAgent.ps1', import.meta.url), 'utf8'), new RegExp(`\\$Version = '${AGENT_VERSION}'`));
 });
 
 test('the Agent page can tell whether the agent is the latest', () => {

@@ -5,7 +5,8 @@ own copy. It is plain files, with no server and no database, and it never asks f
 a password or secret.
 
 1. In `guide/config.js`, set the repository, such as `'your-name/ADAssetManagement'`.
-2. In `guide/install.ps1`, set `$repository` to the same name.
+2. In `guide/install.ps1`, `guide/agent.ps1` and `agent/AssetDeskAgent.ps1`, set the repository to the
+   same name. In `guide/index.html` and `src/lib/updates.ts`, change the addresses too.
 3. The repository must be **public**, with `prod` as its default branch. The Windows
    installer uses its latest release, and Vercel copies are made from its default branch. Add a licence, or nobody has the right to use it.
 4. Put it on your website, either way:

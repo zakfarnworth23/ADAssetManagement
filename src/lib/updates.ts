@@ -3,7 +3,9 @@ import { env } from './env.ts';
 
 export const REPOSITORY = 'zakfarnworth23/ADAssetManagement';
 /** The agent that comes with this version. The same as $Version in AssetDeskAgent.ps1. */
-export const AGENT_VERSION = '1.5.0';
+export const AGENT_VERSION = '1.6.0';
+/** Gets the agent from GitHub, by way of the guide's website. Never from this server. */
+export const AGENT_COMMAND = 'irm https://assetdesk.farnworth.org.uk/agent.ps1 | iex';
 
 export interface Release {
   version: string;

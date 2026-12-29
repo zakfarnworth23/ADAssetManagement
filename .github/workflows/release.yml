@@ -47,4 +47,5 @@ jobs:
         env: { TAG: '${{ steps.find.outputs.tag }}' }
         run: |
           Compress-Archive release\* AssetDesk-Windows.zip
-          gh release upload $env:TAG AssetDesk-Windows.zip
+          # The agent and helper come from here too, so that nobody has to take them from the app server.
+          gh release upload $env:TAG AssetDesk-Windows.zip agent\AssetDeskAgent.ps1 agent\Install-RemoteControl.ps1

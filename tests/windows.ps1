@@ -144,7 +144,7 @@ function Get-ADUser { param($Filter, $Properties) [pscustomobject]@{ ObjectGUID 
 function Get-ADComputer { param($Filter, $Properties) [pscustomobject]@{ ObjectGUID = [guid]::NewGuid(); Name = 'PC'; DNSHostName = 'pc.school.test'; Enabled = $true } }
 function Invoke-RestMethod { [pscustomobject]@{ people = 1; computers = 1 } }
 # The windows are tested in tests/devices.ps1. Nobody is here to click them.
-$agentScript = (Get-Content "$root\public\downloads\AssetDeskAgent.ps1" -Raw).Replace("    Set-RegisterOUs `$config`n    Save-Config `$config`n", '').Replace("    Set-RegisterOUs `$config`r`n    Save-Config `$config`r`n", '')
+$agentScript = (Get-Content "$root\agent\AssetDeskAgent.ps1" -Raw).Replace("    Set-RegisterOUs `$config`n    Save-Config `$config`n", '').Replace("    Set-RegisterOUs `$config`r`n    Save-Config `$config`r`n", '')
 Set-Content "$env:RUNNER_TEMP\AssetDeskAgent.ps1" $agentScript -Encoding UTF8
 & "$env:RUNNER_TEMP\AssetDeskAgent.ps1" -Install -ServerUrl "https://$site"
 Remove-Item Function:\Get-Module, Function:\Import-Module, Function:\Invoke-RestMethod, Function:\Invoke-WebRequest
@@ -158,17 +158,49 @@ Assert ((Test-Path $log) -and (Get-Content $log -Raw) -match 'Failed: .*token is
 # Updating it with the one-line command. It must ask nothing.
 $global:answers = @{}
 $before = Get-Content 'C:\ProgramData\AssetDesk\agent.json' -Raw
-Set-Content 'C:\Program Files\AssetDesk\AssetDeskAgent.ps1' '# an old version'
+$installed = 'C:\Program Files\AssetDesk\AssetDeskAgent.ps1'
+$source = "$root\agent\AssetDeskAgent.ps1"
+$global:served = $source
+$global:digest = "sha256:$((Get-FileHash $source).Hash.ToLower())"
+function Invoke-RestMethod { [pscustomobject]@{ tag_name = 'v-test'; assets = @([pscustomobject]@{ name = 'AssetDeskAgent.ps1'; digest = $global:digest; browser_download_url = 'https://github.com/zakfarnworth23/ADAssetManagement/releases/download/v-test/AssetDeskAgent.ps1' }) } }
+function Invoke-WebRequest { param($Uri, $OutFile, [switch]$UseBasicParsing) Copy-Item $global:served $OutFile }
+function Get-Refusal([scriptblock]$Do) { try { & $Do | Out-Null; '' } catch { "$_" } }
+$oneLine = Get-Content "$root\guide\agent.ps1" -Raw
+
+# What a break-in on the app server, or on the way here, would look like.
 (Get-Page '/agent.ps1').Body | Invoke-Expression
-Assert ((Get-FileHash 'C:\Program Files\AssetDesk\AssetDeskAgent.ps1').Hash -eq (Get-FileHash "$root\public\downloads\AssetDeskAgent.ps1").Hash) 'the agent updates itself with one command'
+Assert ((Get-Page '/downloads/AssetDeskAgent.ps1').Status -eq 404) 'the app server does not give out the agent'
+$old = (Get-Content $source -Raw) -replace "(?m)^\`$Version = '[\d.]+'", "`$Version = '1.0.0'"
+Set-Content $installed $old -Encoding UTF8
+$oldHash = (Get-FileHash $installed).Hash
+$global:served = "$env:RUNNER_TEMP\evil.ps1"
+Set-Content $global:served "Set-Content '$env:RUNNER_TEMP\owned.txt' 'x'" -Encoding UTF8
+Assert ((Get-Refusal { & $installed -Update }) -match 'does not match what GitHub published') 'the agent refuses a changed download'
+Assert ((Get-Refusal { $oneLine | Invoke-Expression }) -match 'does not match what GitHub published') 'so does the one-line command'
+Assert (-not (Test-Path "$env:RUNNER_TEMP\owned.txt") -and (Get-FileHash $installed).Hash -eq $oldHash) 'and nothing in it ran'
+Assert (-not (Get-ChildItem 'C:\Program Files' -Filter 'AssetDeskSetup-*')) 'and nothing is left behind'
+
+$global:served = $source
+& $installed -Update
+Assert ((Get-FileHash $installed).Hash -eq (Get-FileHash $source).Hash) 'the installed agent updates itself from GitHub'
+$message = & $installed -Update 6>&1 | Out-String
+Assert ($message -match 'which is the latest') 'and says when there is nothing newer'
+$global:served = "$env:RUNNER_TEMP\old.ps1"; Set-Content $global:served $old -Encoding UTF8
+$global:digest = "sha256:$((Get-FileHash $global:served).Hash.ToLower())"
+Assert ((Get-Refusal { & $installed -Update }) -match 'older than this one') 'it never goes back to an older one'
+$global:served = $source; $global:digest = "sha256:$((Get-FileHash $source).Hash.ToLower())"
+Set-Content $installed '# an old version'
+$oneLine | Invoke-Expression
+Remove-Item Function:\Invoke-RestMethod, Function:\Invoke-WebRequest
+Assert ((Get-FileHash 'C:\Program Files\AssetDesk\AssetDeskAgent.ps1').Hash -eq (Get-FileHash "$root\agent\AssetDeskAgent.ps1").Hash) 'the agent updates itself with one command'
 Assert ((Get-Content 'C:\ProgramData\AssetDesk\agent.json' -Raw) -eq $before -and (Get-ScheduledTask 'Asset Desk Agent')) 'and keeps its token and OUs'
 $readers = (Get-Acl 'C:\ProgramData\AssetDesk\agent.json').Access.IdentityReference.Value | Sort-Object -Unique
 Assert (-not ($readers | Where-Object { $_ -notin 'NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators', 'NT AUTHORITY\NETWORK SERVICE' })) 'nobody else can read the agent token'
-& "$root\public\downloads\AssetDeskAgent.ps1" -Uninstall
+& "$root\agent\AssetDeskAgent.ps1" -Uninstall
 Assert (-not (Test-Path 'C:\ProgramData\AssetDesk\agent.json') -and -not (Get-ScheduledTask 'Asset Desk Agent' -ErrorAction SilentlyContinue)) 'the agent removes itself and its token'
 
 # --- The remote control helper ---
-$helper = "$root\public\downloads\Install-RemoteControl.ps1"
+$helper = "$root\agent\Install-RemoteControl.ps1"
 & $helper -Domain school.test -MacHost
 $command = (Get-ItemProperty 'HKLM:\SOFTWARE\Classes\assetdesk-remote\shell\open\command').'(default)'
 Assert ($command -match 'Open-RemoteControl\.ps1" "%1"$') 'links open the helper'

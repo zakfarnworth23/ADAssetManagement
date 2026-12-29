@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $env:GITHUB_ACTIONS) { throw 'This changes the computer it runs on. It is only for GitHub Actions.' }
 function Assert($Condition, $Name) { if (-not $Condition) { throw "FAILED: $Name" }; Write-Host "ok - $Name" }
 $root = Split-Path $PSScriptRoot
-$agent = "$root\public\downloads\AssetDeskAgent.ps1"
+$agent = "$root\agent\AssetDeskAgent.ps1"
 $ast = [Management.Automation.Language.Parser]::ParseFile($agent, [ref]$null, [ref]$null)
 . ([scriptblock]::Create((($ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $false) | ForEach-Object { $_.Extent.Text }) -join "`n")))
 $embedded = $ast.Find({ $args[0] -is [Management.Automation.Language.AssignmentStatementAst] -and $args[0].Left.Extent.Text -eq '$DeviceScript' }, $true).Right.Expression.Value

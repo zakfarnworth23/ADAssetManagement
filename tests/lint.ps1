@@ -42,6 +42,7 @@ $reviewed = @(
     # The names come from a fixed list in the script: Admin, Technician and Viewer.
     'AssetDeskAgent.ps1|InjectionRisk.StaticPropertyInjection|$Groups.$role'
     'AssetDeskAgent.ps1|InjectionRisk.StaticPropertyInjection|$config.Groups.$_'
+    'AssetDeskAgent.ps1|InjectionRisk.StaticPropertyInjection|$before.$_'
     # A fixed part of Windows, not code from anywhere else.
     'AssetDeskAgent.ps1|InjectionRisk.AddType|Add-Type -AssemblyName System.Windows.Forms'
     # Takes the first part off an OU path. The result is compared, and never run.

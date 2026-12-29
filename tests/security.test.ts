@@ -461,7 +461,10 @@ test('chosen OUs, hardware details and refreshing', async () => {
   assert.deepEqual(await chosen(), [ous[1]], 'reinstalling the agent changes nothing until someone ticks');
   await send({ ...everything, register: [ous[1], ous[3]] });
   assert.deepEqual([await chosen(), (await registered()).length], [[ous[1], ous[3]], 3], 'ticking others on the domain controller later counts too');
-  assert.match((await new Browser().get('/agent.ps1')).body, /http:\/\/localhost:4871\/downloads\/AssetDeskAgent\.ps1/);
+  // The app server gives out nothing that anyone would run as an administrator.
+  assert.doesNotMatch((await new Browser().get('/agent.ps1')).body, /Invoke-|localhost|\biex\b(?!')/);
+  for (const name of ['AssetDeskAgent', 'Install-RemoteControl']) assert.equal((await new Browser().get(`/downloads/${name}.ps1`)).status, 404);
+  assert.doesNotMatch((await admin.get('/agent')).body, /localhost:4871\/(agent\.ps1|downloads)/);
 
   const tag = String((await db.execute("SELECT tag FROM assets WHERE hostname = 'AUTO-1'"))[0].tag);
   assert.equal((await (await as('Viewer')).post('/refresh', `tag=${tag}`)).status, 403);

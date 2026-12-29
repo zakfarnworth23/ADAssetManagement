@@ -4,7 +4,7 @@ import PlaceList from '../components/PlaceList.astro';
 import { agentStatus, chooseOUs, createAgentToken, domainTree, hasAgentToken, listComputers } from '../lib/agent.ts';
 import { showDate } from '../lib/assets.ts';
 import { publicUrl } from '../lib/env.ts';
-import { AGENT_VERSION, agentState, knownUpdate } from '../lib/updates.ts';
+import { AGENT_COMMAND, AGENT_VERSION, agentState, knownUpdate, REPOSITORY } from '../lib/updates.ts';
 
 // The new token is shown once, in this answer only. It is never stored.
 let token = '';
@@ -35,7 +35,7 @@ const state = agent && agentState(agent.version);
         <div class="version bad">
           <b>Update needed</b>
           <span>The agent is version {agent!.version}. The latest is {AGENT_VERSION}. On {agent!.host}, in PowerShell as administrator, run:</span>
-          <code>irm {publicUrl().origin}/agent.ps1 | iex</code>
+          <code>{AGENT_COMMAND}</code>
           <span>It keeps your token and OUs. This changes to “Up to date” a few minutes later.</span>
         </div>
       )}
@@ -54,18 +54,18 @@ const state = agent && agentState(agent.version);
       <section class="ruled stack">
         <h2>Remote control helper</h2>
         <p>Install this on each technician’s PC, as administrator: <code>.\Install-RemoteControl.ps1 -Domain {agent?.domain ?? 'your.domain'}</code></p>
-        <div><a class="button line" href="/downloads/Install-RemoteControl.ps1" download>Download helper</a></div>
+        <div><a class="button line" href={`https://github.com/${REPOSITORY}/releases/latest/download/Install-RemoteControl.ps1`}>Download helper</a></div>
       </section>
     </section>
     <section class="panel ink">
       <h2>{agent ? 'Update the agent' : 'Install on a domain controller'}</h2>
       <p>In PowerShell as administrator, on the domain controller:</p>
-      <code>irm {publicUrl().origin}/agent.ps1 | iex</code>
-      {agent ? <p>It keeps your token and OUs, so it asks nothing. To set it up from the start, make a new token and run the downloaded script with -Install.</p> : <p>Choose <b>New token</b> first, and paste it when asked.</p>}
-      <p class="muted">If that server says it can't trust this site, download the agent and run <b>.\AssetDeskAgent.ps1 -Install -ServerUrl {publicUrl().origin}</b>. It shows the certificate's fingerprint and asks.</p>
+      <code>{AGENT_COMMAND}</code>
+      {agent ? <p>It keeps your token and OUs, so it asks nothing. To set it up from the start, make a new token and follow <b>docs/windows.md</b>.</p> : <p>Choose <b>New token</b> first, and paste it when asked. The address it asks for is <b>{publicUrl().origin}</b></p>}
+      <p class="muted">It comes from GitHub and is checked, never from this server, so a break-in here can’t reach your domain controller. Never run a command there that points at this site.</p>
       {token && <div role="status"><b>New token. Copy it now, because it is not shown again:</b><code>{token}</code></div>}
       <div class="row">
-        <a class="button yellow" href="/downloads/AssetDeskAgent.ps1" download>Download agent</a>
+        <a class="button yellow" href={`https://github.com/${REPOSITORY}/releases/latest`}>Agent on GitHub</a>
         <form method="post" action="/agent"><button class="button line" name="action" value="token">New token</button></form>
       </div>
       {hasToken && !token && <p class="muted">A new token stops the current one working.</p>}

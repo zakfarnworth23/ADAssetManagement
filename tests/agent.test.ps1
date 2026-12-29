@@ -1,6 +1,6 @@
 # Checks the two Windows scripts with stand-ins for Active Directory. Run: pwsh tests/agent.test.ps1
 $ErrorActionPreference = 'Stop'
-$scripts = Join-Path $PSScriptRoot '../public/downloads'
+$scripts = Join-Path $PSScriptRoot '../agent'
 function Get-Functions($Text) {
     $errors = $null
     $ast = [Management.Automation.Language.Parser]::ParseInput($Text, [ref]$null, [ref]$errors)
@@ -52,7 +52,7 @@ if ($env:TEST_SERVER) {
 }
 
 [void](Get-Functions (Get-Content (Join-Path $PSScriptRoot '../deploy/iis/Inbox.ps1') -Raw))
-foreach ($file in 'deploy/iis/Setup.ps1', 'guide/install.ps1') {
+foreach ($file in 'deploy/iis/Setup.ps1', 'guide/install.ps1', 'guide/agent.ps1') {
     [void](Get-Functions "function Test-Parses {}`n$(Get-Content (Join-Path $PSScriptRoot "../$file") -Raw)")
     Write-Host "ok - $file parses"
 }
@@ -113,3 +113,18 @@ $quser = @(' USERNAME              SESSIONNAME        ID  STATE   IDLE TIME  LOG
 $live = @(Get-LiveSession $quser)
 Assert ($live.Count -eq 2 -and $live[0].User -eq 'b.oneil' -and $live[0].Id -eq 2 -and $live[1].User -eq 'a.tech' -and $live[1].Id -eq 4) 'finds only live sessions'
 Assert (-not ($handler -match '(?i)/noConsentPrompt')) 'never asks Windows to skip permission'
+
+# If the app names other groups later, someone has to say yes here first.
+$facts = [pscustomobject]@{ Groups = [pscustomobject]@{ Admin = 'CN=Real'; Technician = 'CN=T'; Viewer = '' }; Share = '' }
+$script:named = 'CN=Real'
+function Send-ToApp { [pscustomobject]@{ share = ''; groups = [pscustomobject]@{ Admin = $script:named; Technician = 'CN=T'; Viewer = '' } } }
+function Read-Host { $script:asked++; $script:reply }
+$script:asked = 0
+Update-AppFacts $facts
+Assert ($script:asked -eq 0) 'the same groups need no question'
+$script:named = 'CN=Domain Admins'; $script:reply = 'n'
+Update-AppFacts $facts
+Assert ($script:asked -eq 1 -and $facts.Groups.Admin -eq 'CN=Real') 'the app cannot change which groups are watched'
+$script:reply = 'y'
+Update-AppFacts $facts
+Assert ($facts.Groups.Admin -eq 'CN=Domain Admins') 'unless an administrator here agrees'
