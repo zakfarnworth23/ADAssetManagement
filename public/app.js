@@ -144,7 +144,7 @@ const busy = () =>
   document.hidden ||
   Date.now() < quietUntil ||
   Boolean(main.querySelector('.choose-columns[open], .dragging')) ||
-  (main.contains(document.activeElement) && document.activeElement.matches('input, select, textarea')) ||
+  (main.contains(document.activeElement) && document.activeElement.matches('input:not([type="checkbox"], [type="radio"]), select, textarea')) ||
   [...main.querySelectorAll('input:not([type="hidden"]), select, textarea')].some(changed) ||
   (!getSelection().isCollapsed && main.contains(getSelection().anchorNode));
 
@@ -152,7 +152,7 @@ const swap = (fresh) => {
   const remember = (selector, read) => [...main.querySelectorAll(selector)].map(read);
   const open = remember('details', (d) => d.open);
   const scrolls = remember('.tree, .scroll', (e) => [e.scrollTop, e.scrollLeft]);
-  const focusable = 'a, button, summary';
+  const focusable = 'a, button, summary, input[type="checkbox"]';
   const focus = [...main.querySelectorAll(focusable)].indexOf(document.activeElement);
   main.replaceChildren(...fresh.childNodes);
   main.querySelectorAll('details').forEach((d, n) => (d.open = open[n] ?? d.open));
