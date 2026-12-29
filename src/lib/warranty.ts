@@ -64,7 +64,7 @@ export async function saveWarrantySettings(form: FormData, actor: Actor) {
 }
 
 /** 2027-03-31 or 31/03/2027. Days come first, as they do in the UK. */
-function readDate(value: string) {
+export function readDate(value: string) {
   const uk = value.match(/^(\d{1,2})[/.](\d{1,2})[/.](\d{4})$/);
   const date = uk ? `${uk[3]}-${uk[2].padStart(2, '0')}-${uk[1].padStart(2, '0')}` : value;
   return isDate(date) ? date : undefined;

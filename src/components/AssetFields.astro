@@ -1,7 +1,11 @@
 ---
 import { categories } from '../lib/assets.ts';
-interface Props { value: (key: string) => string }
-const { value } = Astro.props;
+import { listCompanies, listSites, looseSuppliers } from '../lib/sites.ts';
+interface Props { value: (key: string) => string; /** The site its OU is linked to. */ ouSite?: string | null }
+const { value, ouSite } = Astro.props;
+const [sites, companies, loose] = await Promise.all([listSites(), listCompanies(), looseSuppliers()]);
+const suppliers = [...companies.filter((c) => c.supplier).map((c) => c.name), ...loose.map((s) => s.name)];
+const owners = companies.filter((c) => c.owner || String(c.id) === value('owner_id'));
 ---
 <label class="field">Name<input name="name" required maxlength="200" value={value('name')} placeholder="Dell Latitude 5440" /></label>
 <label class="field">Category<select name="category" required><option value="">Choose</option>{categories.map((c) => <option selected={c === value('category')}>{c}</option>)}</select></label>
@@ -9,8 +13,11 @@ const { value } = Astro.props;
 <label class="field">Model<input name="model" maxlength="200" value={value('model')} /></label>
 <label class="field">Serial number<input name="serial" maxlength="200" value={value('serial')} autocomplete="off" /></label>
 <label class="field">Computer name<input name="hostname" maxlength="63" value={value('hostname')} autocomplete="off" /></label>
+{sites.length > 0 && <label class="field">Site<select name="site_id"><option value="">{ouSite ? `From its OU: ${ouSite}` : 'From its OU, or none'}</option>{sites.map((s) => <option value={s.id} selected={String(s.id) === value('site_id')}>{s.name}</option>)}</select></label>}
+{owners.length > 0 && <label class="field">Owner<select name="owner_id"><option value="">From its site, or none</option>{owners.map((c) => <option value={c.id} selected={String(c.id) === value('owner_id')}>{c.name}</option>)}</select></label>}
 <label class="field">Location<input name="location" maxlength="200" value={value('location')} /></label>
-<label class="field">Supplier<input name="supplier" maxlength="200" value={value('supplier')} /></label>
+<label class="field">Supplier<input name="supplier" maxlength="200" value={value('supplier')} list="suppliers" autocomplete="off" /></label>
+<datalist id="suppliers">{suppliers.map((name) => <option value={name} />)}</datalist>
 <label class="field">Purchase date<input name="purchase_date" type="date" value={value('purchase_date')} /></label>
 <label class="field">Cost (£)<input name="cost" inputmode="decimal" value={value('cost')} /></label>
 <label class="field">Warranty ends<input name="warranty_until" type="date" value={value('warranty_until')} /></label>

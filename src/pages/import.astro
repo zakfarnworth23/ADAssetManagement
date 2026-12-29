@@ -1,0 +1,76 @@
+---
+import Layout from '../layouts/Layout.astro';
+import { companyColumns, deviceColumns, MAX_BYTES, MAX_ROWS, planCompanies, planDevices, readText, runPlan, type Plan } from '../lib/import.ts';
+import { placeByOu } from '../lib/sites.ts';
+
+let what = Astro.url.searchParams.get('what') === 'companies' ? 'companies' : 'devices';
+let plan: Plan | undefined;
+let text = '';
+let error = '';
+let done = false;
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  what = form.get('what') === 'companies' ? 'companies' : 'devices';
+  const file = form.get('file');
+  if (file instanceof File && file.size > MAX_BYTES) error = 'That file is larger than 2 MB. Split it into smaller ones.';
+  else if (file instanceof File) {
+    const bytes = await file.arrayBuffer();
+    // An Excel workbook is a zip file, whatever its name says.
+    if (new Uint8Array(bytes.slice(0, 2)).join() === '80,75') error = 'That is an Excel workbook. In Excel, choose Save As, then CSV UTF-8.';
+    else text = readText(bytes);
+  } else text = String(form.get('text') ?? '').slice(0, MAX_BYTES);
+  if (!error && !text.trim()) error = 'Choose a CSV file with something in it.';
+  if (!error) {
+    plan = await (what === 'companies' ? planCompanies : planDevices)(text, Astro.locals.user);
+    if (form.get('action') === 'save') {
+      done = await runPlan(plan, what, Astro.locals.user);
+      if (done) await placeByOu();
+      else error = 'Something changed since you checked this file, so nothing was saved. Check it again.';
+    }
+  }
+}
+const lists = plan ? ([['To add', plan.added], ['To change', plan.changed], ['New sites and companies', plan.extra], ['Skipped', plan.problems]] as const).filter(([, items]) => items.length) : [];
+const columns = what === 'companies' ? companyColumns : deviceColumns;
+const count = plan ? plan.added.length + plan.changed.length : 0;
+---
+<Layout title="Import" section="Import">
+  <h1>{done ? 'Imported' : plan && !error ? 'Check before you import' : 'Import a CSV file'}</h1>
+  {error && <p class="error" role="alert">{error}</p>}
+  {plan && !error && (
+    <section class="stack">
+      <p class:list={{ note: done }} role="status">{done ? `Saved. ${plan.added.length} added and ${plan.changed.length} changed.` : `Nothing is saved yet. This would add ${plan.added.length} and change ${plan.changed.length}.`}{plan.same > 0 && ` ${plan.same} already match.`}{plan.problems.length > 0 && ` ${plan.problems.length} ${done ? 'were' : 'would be'} skipped.`}</p>
+      {plan.ignored.length > 0 && <p class="muted">Columns not used: {plan.ignored.slice(0, 20).join(', ')}</p>}
+      {!done && (
+        <form method="post" enctype="multipart/form-data" class="row">
+          <input type="hidden" name="what" value={what} /><input type="hidden" name="text" value={text} />
+          {count > 0 && <button class="button" name="action" value="save">Import {count} {what === 'companies' ? (count === 1 ? 'company' : 'companies') : count === 1 ? 'device' : 'devices'}</button>}
+          <a class="button line" href={`/import?what=${what}`}>Choose another file</a>
+        </form>
+      )}
+      {done && <div class="row"><a class="button" href={what === 'companies' ? '/companies' : '/assets'}>See {what}</a><a class="button line" href={`/import?what=${what}`}>Import another</a></div>}
+      {lists.map(([name, items]) => <details open={name === 'Skipped' || items.length <= 20}><summary>{name} ({items.length})</summary><ul class="skipped">{items.slice(0, 200).map((i) => <li>{i}</li>)}{items.length > 200 && <li>and {items.length - 200} more</li>}</ul></details>)}
+    </section>
+  )}
+  {(!plan || error) && (
+    <form method="post" enctype="multipart/form-data" class="stack">
+      <fieldset class="row">
+        <label class="check"><input type="radio" name="what" value="devices" checked={what === 'devices'} data-go="/import" />Devices</label>
+        <label class="check"><input type="radio" name="what" value="companies" checked={what === 'companies'} data-go="/import?what=companies" />Companies</label>
+      </fieldset>
+      <label class="field">CSV file<input type="file" name="file" accept=".csv,.txt,text/csv" required /><small>Up to {MAX_ROWS.toLocaleString('en-GB')} rows. You see what will happen before anything is saved.</small></label>
+      <div class="row"><button class="button">Check file</button><a class="button line" href={`/downloads/${what}-template.csv`} download>Download a template</a></div>
+      <section class="ruled stack">
+        <h2>How it works</h2>
+        {what === 'devices' ? (
+          <ul class="skipped">
+            <li>A row that matches a tag, computer name or serial number updates that device. Any other row adds one.</li>
+            <li>Empty cells change nothing. New devices with no tag get the next number.</li>
+            <li>Sites and owners that are not here yet are added.</li>
+            <li>A file from <b>Export CSV</b> can be edited and brought back. Who has a device and its status are not changed.</li>
+          </ul>
+        ) : <ul class="skipped"><li>A row with a name already here updates that company. Any other row adds one.</li><li>Kind can be supplier, owner or both. Empty cells change nothing.</li></ul>}
+        <p class="muted">Columns: {columns.join(', ')}</p>
+      </section>
+    </form>
+  )}
+</Layout>

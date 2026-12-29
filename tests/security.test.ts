@@ -655,3 +655,130 @@ test('warranty dates come from the best source, can be pasted in, and only an Ad
   await db.execute("UPDATE assets SET status = 'retired' WHERE hostname = ?", ['WARRANTY-1']);
   assert.doesNotMatch(await shown('warranty'), /Warranty PC/, 'retired devices are left out');
 });
+
+test('sites follow OUs, and a choice made by hand wins', async () => {
+  const [admin, technician, viewer] = [await as('Admin'), await as('Technician'), await as('Viewer')];
+  const form = (values: [string, string][]) => new URLSearchParams(values).toString();
+  const idOf = async (table: string, name: string) => String((await db.execute(`SELECT id FROM ${table} WHERE name = ?`, [name]))[0].id);
+  assert.equal((await technician.post('/sites', 'action=save&name=Mine')).status, 403);
+  assert.equal((await technician.post('/companies/new', form([['name', 'North Trust'], ['kind', 'owner']]))).status, 303);
+  const trust = await idOf('companies', 'North Trust');
+  assert.equal((await admin.post('/sites', form([['action', 'save'], ['name', 'North'], ['company_id', trust]]))).status, 303);
+  assert.equal((await admin.post('/sites', form([['action', 'save'], ['name', '<i>South</i>']]))).status, 303);
+  assert.match((await admin.post('/sites', form([['action', 'save'], ['name', 'NORTH']]))).body, /already one called NORTH/);
+  assert.doesNotMatch((await viewer.get('/sites')).body, /<i>South|name="ou_site"|value="remove"/);
+  const [north, south] = [await idOf('sites', 'North'), await idOf('sites', '<i>South</i>')];
+
+  const token = (await admin.post('/agent', 'action=token')).body.match(/not shown again:<\/b><code[^>]*>([\w-]{43})</)![1];
+  const base = 'DC=school,DC=example';
+  const [rooms, maths] = [`OU=Rooms,${base}`, `OU=Room 1\\, Maths,OU=Rooms,${base}`];
+  const machine = { guid: guid(), name: 'SITE-1', dns: 'site-1.school.example', os: 'Windows 11', enabled: true };
+  const report = async (ou: string) => {
+    const body = { host: 'DC01', domain: 'school.example', version: '1.1', minutes: 60, ous: [base, rooms, maths], register: [rooms], policy: [], users: [{ guid: guid(), username: 'b.oneil', enabled: true }], computers: [{ ...machine, ou }] };
+    assert.equal((await new Browser().send('POST', '/api/report', { body: gzipSync(JSON.stringify(body)), headers: { Authorization: `Bearer ${token}` } })).status, 200);
+  };
+  await report(maths);
+  const asset = async () => (await technician.get('/assets?q=SITE-1')).body;
+  const tag = String((await db.execute("SELECT tag FROM assets WHERE hostname = 'SITE-1'"))[0].tag);
+  const page = async () => (await technician.get(`/assets/${tag}`)).body;
+  const link = (pairs: [string, string][]) => admin.post('/sites', form([['action', 'link'], ...pairs.flatMap(([ou, site]): [string, string][] => [['ou', ou], ['ou_site', site]])]));
+  assert.match((await link([[base, ''], [rooms, north], [maths, ''], ['OU=Made up,DC=evil', south]])).location, /moved=[1-9]/);
+  assert.match(await page(), /North \(from its OU\)[\s\S]*North Trust/, 'an OU inside follows the one above, and the owner follows the site');
+  await link([[base, ''], [rooms, north], [maths, south]]);
+  assert.match(await page(), /&lt;i&gt;South&lt;\/i&gt; \(from its OU\)/, 'the nearest OU counts');
+  await report(rooms);
+  assert.match(await page(), /North \(from its OU\)/, 'moving OU moves the device');
+  assert.match((await technician.get(`/labels?tag=${tag}`)).body, /North Trust/, 'labels carry the owner');
+  assert.match(await asset(), /SITE-1/);
+  assert.match((await technician.get(`/assets?site=${north}&owner=${trust}`)).body, new RegExp(tag));
+  assert.doesNotMatch((await technician.get(`/assets?site=${south}`)).body, new RegExp(`${tag}<`));
+  assert.doesNotMatch((await technician.get('/assets?site=none')).body, new RegExp(`${tag}<`));
+
+  const edit = (extra: [string, string][]) => technician.post(`/assets/${tag}/edit`, form([['name', 'SITE-1'], ['category', 'Computer'], ['hostname', 'SITE-1'], ...extra]));
+  assert.equal((await edit([['site_id', south]])).status, 303);
+  await report(rooms);
+  assert.match(await page(), /&lt;i&gt;South&lt;\/i&gt;<\/dd>/, 'a site chosen by hand stays');
+  assert.match((await edit([['site_id', '999999']])).body, /no longer there/);
+  assert.equal((await edit([])).status, 303, 'an old form that does not ask leaves it alone');
+  assert.match(await page(), /&lt;i&gt;South&lt;\/i&gt;<\/dd>/);
+  await admin.post('/sites', form([['action', 'remove'], ['id', south]]));
+  assert.match(await page(), /North \(from its OU\)/, 'without that site it follows its OU again');
+});
+
+test('companies keep their devices, and contacts are not for Viewers', async () => {
+  const [technician, viewer] = [await as('Technician'), await as('Viewer')];
+  const form = (values: Record<string, string>) => new URLSearchParams(values).toString();
+  await technician.post('/assets/new', form({ name: 'Supplied thing', category: 'Other', supplier: 'acme it' }));
+  assert.match((await technician.get('/companies')).body, /Suppliers without details[\s\S]*acme it/);
+  const save = (path: string, values: Record<string, string>) => technician.post(path, form({ kind: 'supplier', ...values }));
+  assert.match((await save('/companies/new', { name: 'Bad', website: 'javascript:alert(1)' })).body, /must be a web address/);
+  assert.match((await technician.post('/companies/new', 'name=NoKind')).body, /supplies devices, owns them/);
+  assert.equal((await save('/companies/new', { name: 'Acme IT', phone: '01632 960001', website: 'acme.example' })).status, 303);
+  const [company] = await db.execute("SELECT id, website FROM companies WHERE name = 'Acme IT'");
+  assert.equal(company.website, 'https://acme.example/');
+  assert.doesNotMatch((await technician.get('/companies')).body, /acme it<\/b>/, 'it takes on the devices that already named it');
+  assert.match((await technician.get('/companies')).body, /01632 960001/);
+  assert.doesNotMatch((await viewer.get('/companies')).body, /01632 960001/);
+  assert.equal((await viewer.get(`/companies/${company.id}`)).status, 403);
+  await save(`/companies/${company.id}`, { name: 'Acme Group' });
+  assert.match((await technician.get('/assets?supplier=Acme%20Group')).body, /Supplied thing/, 'renaming it reaches its devices');
+  assert.match((await save('/companies/new', { name: 'ACME GROUP' })).body, /already one called/);
+  await technician.post(`/companies/${company.id}`, 'action=remove');
+  assert.match((await technician.get('/assets?supplier=Acme%20Group')).body, /Supplied thing/);
+});
+
+test('CSV files are checked before anything is saved', async () => {
+  const [admin, technician] = [await as('Admin'), await as('Technician')];
+  assert.equal((await technician.get('/import')).status, 403);
+  const send = (fields: Record<string, string>, file?: Buffer) => {
+    const edge = 'edge-of-part';
+    const parts = Object.entries(fields).map(([name, value]) => Buffer.from(`--${edge}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`));
+    if (file) parts.push(Buffer.from(`--${edge}\r\nContent-Disposition: form-data; name="file"; filename="x.csv"\r\nContent-Type: text/csv\r\n\r\n`), file, Buffer.from('\r\n'));
+    return admin.send('POST', '/import', { body: Buffer.concat([...parts, Buffer.from(`--${edge}--\r\n`)]), headers: { 'Content-Type': `multipart/form-data; boundary=${edge}` } });
+  };
+  const count = async () => Number((await db.execute('SELECT COUNT(*) AS n FROM assets'))[0].n);
+  const before = await count();
+  const csv = [
+    'Asset Tag;Name;Kind;Serial Number;Computer name;Site;Company;Supplier;Bought;Price;Warranty;Mystery',
+    ';"Laptop; ""big""";laptop;IMP-1;IMP-PC-1;Import site;Import Trust;Acme;01/09/2025;£1,049.50;31/08/2028;x',
+    ';Caf\xe9 till;;IMP-2;;import SITE;;;;;;',
+    'IT-90001;Own tag;Printer;;;;;;;;;',
+    ';Bad date;Laptop;IMP-3;;;;;31/02/2025;;;',
+    ';Bad kind;Spaceship;;;;;;;;;',
+    ';Twice;;IMP-1;;;;;;;;',
+    ';;;;;Nowhere;;;;;;',
+    ';<script>alert(1)</script>;;IMP-4;;;;;;;;',
+  ].join('\r\n');
+  const preview = await send({ what: 'devices' }, Buffer.from(csv, 'latin1'));
+  assert.match(preview.body, /would add 4 and change 0/);
+  assert.match(preview.body, /4 would be skipped/);
+  assert.match(preview.body, /Mystery/);
+  assert.match(preview.body, /Café till/);
+  // Inside a quoted value it is only text. Quotes themselves are escaped, so nothing can get out of one.
+  assert.doesNotMatch(preview.body.replace(/value="[^"]*"/g, ''), /<script>alert/);
+  assert.equal(await count(), before, 'the preview saves nothing');
+
+  const saved = await send({ what: 'devices', action: 'save', text: Buffer.from(csv, 'latin1').toString('latin1') });
+  assert.match(saved.body, /4 added and 0 changed/);
+  assert.equal(await count(), before + 4);
+  const [laptop] = await db.execute("SELECT * FROM assets WHERE serial = 'IMP-1'");
+  assert.deepEqual([laptop.name, laptop.category, laptop.purchase_date, Number(laptop.cost), laptop.warranty_until], ['Laptop; "big"', 'Laptop', '2025-09-01', 1049.5, '2028-08-31']);
+  const page = (await technician.get(`/assets/${laptop.tag}`)).body;
+  assert.match(page, /Import site[\s\S]*Import Trust/);
+  assert.match((await technician.get('/sites')).body, /1 device|2 devices/);
+
+  // Our own export can be edited and brought back, and changes only what was edited.
+  const exported = (await technician.get('/export.csv')).body;
+  assert.match((await send({ what: 'devices', text: exported })).body, /would add 0 and change 0/);
+  const edited = exported.replace('Café till', 'New till');
+  assert.match((await send({ what: 'devices', text: edited, action: 'save' })).body, /0 added and 1 changed/);
+  assert.equal((await db.execute("SELECT name FROM assets WHERE serial = 'IMP-2'"))[0].name, 'New till');
+  assert.match((await send({ what: 'devices', text: `tag,serial\nIT-90001,IMP-2` })).body, /already has this serial number/);
+
+  const companies = 'name,kind,phone,website\nAcme Imports,both,+44 1632 960000,acme.example\nEvil,supplier,,javascript:alert(1)\n,owner,,';
+  assert.match((await send({ what: 'companies', text: companies, action: 'save' })).body, /1 added and 0 changed[\s\S]*2 were skipped/);
+  assert.match((await send({ what: 'companies', text: companies })).body, /1 already match/);
+  assert.match((await send({ what: 'devices' }, Buffer.from('PK\x03\x04zip'))).body, /Excel workbook/);
+  assert.match((await send({ what: 'devices', text: 'nothing,useful\n1,2' })).body, /needs headings/);
+  for (const name of ['devices', 'companies']) assert.equal((await send({ what: name, text: readFileSync(`public/downloads/${name}-template.csv`, 'utf8') })).status, 200);
+});

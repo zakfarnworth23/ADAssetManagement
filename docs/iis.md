@@ -55,6 +55,17 @@ Workstation, use **Download for Brady Workstation** and import the file as a lis
 column is the address for the code. The short **ID** on each label can be typed into the
 search box.
 
+## Sites and companies
+
+**Sites** are your schools or buildings. On the Sites page an Admin links OUs to them, and computers are
+placed there by themselves, moving when they move OU. A site chosen on a device itself always wins.
+Sites are for finding and sorting: everyone who can sign in sees every site.
+
+**Companies** supply or support devices, own them, or both. A site can belong to an owner, and an owner's
+name goes on the labels of its devices. Viewers do not see contact details.
+
+**Admin, Import** adds or updates devices and companies from a CSV file, and shows what will happen first.
+
 ## Warranties
 
 The **Warranty** page lists what ends soon, and the Overview counts it. Each device uses the first of these

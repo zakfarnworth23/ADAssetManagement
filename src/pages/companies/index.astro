@@ -1,0 +1,47 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import { can } from '../../lib/auth.ts';
+import { listCompanies, looseSuppliers } from '../../lib/sites.ts';
+
+const tech = can(Astro.locals.user, 'Technician');
+const admin = can(Astro.locals.user, 'Admin');
+const kind = Astro.url.searchParams.get('kind');
+const [every, loose] = await Promise.all([listCompanies(), looseSuppliers()]);
+const companies = every.filter((c) => (kind === 'supplier' ? c.supplier : kind === 'owner' ? c.owner : true));
+---
+<Layout title="Companies" section="Companies" live>
+  <div class="row between">
+    <h1>{every.length ? `${every.length} ${every.length === 1 ? 'company' : 'companies'}` : 'Companies'}</h1>
+    {tech && <div class="row">{admin && <a class="button line" href="/import?what=companies">Import CSV</a>}<a class="button" href="/companies/new">Add company</a></div>}
+  </div>
+  {every.length === 0 && <p>Keep the companies that supply or support your devices here, and the ones that own them.</p>}
+  {every.length > 0 && (
+    <nav class="kinds" aria-label="Kind of company">
+      {[['', 'All'], ['supplier', 'Suppliers'], ['owner', 'Owners']].map(([key, name]) => <a href={key ? `?kind=${key}` : '/companies'} aria-current={(kind ?? '') === key ? 'true' : undefined}>{name}</a>)}
+    </nav>
+  )}
+  {companies.length > 0 && (
+    <div class="scroll"><table class="stackable warranties">
+      <thead><tr><th>Company</th><th>Kind</th>{tech && <th>Contact</th>}{tech && <th>Account</th>}<th>Supplied</th><th>Owned</th></tr></thead>
+      <tbody>
+        {companies.map((c) => (
+          <tr>
+            <td>{tech ? <a href={`/companies/${c.id}`}><b>{c.name}</b></a> : <b>{c.name}</b>}</td>
+            <td data-label="Kind">{[c.supplier && 'Supplier', c.owner && 'Owner'].filter(Boolean).join(' and ')}</td>
+            {tech && <td data-label="Contact"><span>{[c.contact, c.phone, c.email].filter(Boolean).slice(0, 2).join(', ') || '–'}</span></td>}
+            {tech && <td data-label="Account">{c.account ?? '–'}</td>}
+            <td data-label="Supplied">{c.supplied ? <a href={`/assets?supplier=${encodeURIComponent(c.name)}`}>{c.supplied}</a> : '–'}</td>
+            <td data-label="Owned">{c.owned ? <a href={`/assets?owner=${c.id}`}>{c.owned}</a> : '–'}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table></div>
+  )}
+  {tech && loose.length > 0 && kind !== 'owner' && (
+    <section class="ruled stack">
+      <h2>Suppliers without details</h2>
+      <p>These names are on your devices already. Add one and its devices link to it straight away.</p>
+      <ul class="lines cards">{loose.map((s) => <li class="row between"><span><b>{s.name}</b> <span class="muted">{s.n} {s.n === 1 ? 'device' : 'devices'}</span></span><a class="button line" href={`/companies/new?name=${encodeURIComponent(s.name)}`}>Add details</a></li>)}</ul>
+    </section>
+  )}
+</Layout>

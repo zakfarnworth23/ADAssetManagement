@@ -4,6 +4,7 @@ import AssetCell from '../../components/AssetCell.astro';
 import { deviceFacts } from '../../lib/agent.ts';
 import { allowedColumns, chosenColumns, columns, orderBy, type Column, type ColumnKey } from '../../lib/columns.ts';
 import { categories, categoryCounts, countAssets, listAssets, statuses } from '../../lib/assets.ts';
+import { listCompanies, listSites } from '../../lib/sites.ts';
 import { toId } from '../../lib/db.ts';
 import { can } from '../../lib/auth.ts';
 
@@ -11,12 +12,12 @@ const PER_PAGE = 50;
 const { user } = Astro.locals;
 const params = Astro.url.searchParams;
 const get = (key: string) => params.get(key)?.trim().slice(0, 200) ?? '';
-const filters = { q: get('q'), status: get('status'), category: get('category'), show: get('show') };
+const filters = { q: get('q'), status: get('status'), category: get('category'), show: get('show'), site: get('site'), owner: get('owner'), supplier: get('supplier') };
 const page = toId(params.get('page')) ?? 1;
 const tech = can(user, 'Technician');
 const sort = get('sort');
 const down = get('dir') === 'down';
-const [shown, kinds, assets, total] = await Promise.all([chosenColumns(user.username, tech), categoryCounts(), listAssets(filters, PER_PAGE, (page - 1) * PER_PAGE, orderBy(sort, down)), countAssets(filters)]);
+const [sites, companies, shown, kinds, assets, total] = await Promise.all([listSites(), listCompanies(), chosenColumns(user.username, tech), categoryCounts(), listAssets(filters, PER_PAGE, (page - 1) * PER_PAGE, orderBy(sort, down)), countAssets(filters)]);
 const facts = shown.some((key) => (columns[key] as Column).device || key === 'name' || key === 'manufacturer' || key === 'model')
   ? await deviceFacts(assets.flatMap((a) => a.hostname ?? []), tech && shown.includes('signedin'))
   : undefined;
@@ -43,11 +44,12 @@ const only = (category: string) => {
   else next.delete('category');
   return `?${next}`;
 };
+const owners = companies.filter((c) => c.owner);
 const headings: Record<string, string> = { leavers: 'Held by leavers', overdue: 'Overdue', warranty: 'Warranties ending soon', 'warranty-year': 'Warranties ending within a year', 'warranty-ended': 'Out of warranty', 'warranty-missing': 'No warranty date' };
 ---
 <Layout title="Assets" section="Assets" live>
   <div class="row between">
-    <h1>{headings[filters.show] ?? 'Assets'}</h1>
+    <h1>{headings[filters.show] ?? (filters.supplier ? `From ${filters.supplier}` : 'Assets')}</h1>
     {tech && <div class="row"><a class="button line" href={`/export.csv?${params}`}>Export CSV</a><a class="button" href="/assets/new">Add asset</a></div>}
   </div>
   {kinds.length > 1 && (
@@ -60,6 +62,8 @@ const headings: Record<string, string> = { leavers: 'Held by leavers', overdue: 
     <label class="field">Search<input name="q" value={filters.q} placeholder="Name, ID, serial, person or room" /></label>
     <label class="field">Status<select name="status" data-submit-on-change><option value="">Any status</option>{Object.entries(statuses).map(([key, name]) => <option value={key} selected={key === filters.status}>{name}</option>)}</select></label>
     <label class="field">Category<select name="category" data-submit-on-change><option value="">All categories</option>{categories.map((c) => <option selected={c === filters.category}>{c}</option>)}</select></label>
+    {sites.length > 0 && <label class="field">Site<select name="site" data-submit-on-change><option value="">All sites</option>{sites.map((s) => <option value={s.id} selected={String(s.id) === filters.site}>{s.name}</option>)}<option value="none" selected={filters.site === 'none'}>No site</option></select></label>}
+    {owners.length > 0 && <label class="field">Owner<select name="owner" data-submit-on-change><option value="">All owners</option>{owners.map((c) => <option value={c.id} selected={String(c.id) === filters.owner}>{c.name}</option>)}<option value="none" selected={filters.owner === 'none'}>No owner</option></select></label>}
   </form>
   <details class="choose-columns">
     <summary>Columns</summary>

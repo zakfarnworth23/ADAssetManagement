@@ -15,7 +15,7 @@ const brand = brandOf(a.manufacturer ?? data?.manufacturer) ?? brandOf(a.name);
 const systemName = (data?.os?.name ?? facts?.os ?? '').replace(/^Microsoft /, '');
 const system = systemOf(systemName);
 const plain: Partial<Record<ColumnKey, string | number | null | undefined>> = {
-  category: a.category, location: a.location, hostname: a.hostname, serial: a.serial, model: a.model ?? data?.model, supplier: a.supplier, id: a.id,
+  category: a.category, site: a.site, owner: a.owner, location: a.location, hostname: a.hostname, serial: a.serial, model: a.model ?? data?.model, supplier: a.supplier, id: a.id,
   due: showDate(a.due_at), bought: showDate(a.purchase_date),
   cost: a.cost?.toLocaleString('en-GB', { style: 'currency', currency: 'GBP' }),
   processor: data?.cpu?.name?.replace(/\((R|TM|C)\)/gi, '').replace(/ CPU.*| @.*/, ''),

@@ -1,4 +1,4 @@
-const tables = ['people', 'assets', 'audit', 'sessions', 'sign_ins', 'computers', 'settings', 'inventory', 'refreshes', 'places', 'logons', 'warranties', 'warranty_rules'];
+const tables = ['people', 'assets', 'audit', 'sessions', 'sign_ins', 'computers', 'settings', 'inventory', 'refreshes', 'places', 'logons', 'warranties', 'warranty_rules', 'companies', 'sites', 'ou_sites', 'asset_places'];
 
 /** The same tables for both databases. Times are text in UTC, as YYYY-MM-DD HH:MM:SS. */
 const schema = (id: string, now: string) => `
@@ -93,6 +93,36 @@ CREATE TABLE IF NOT EXISTS warranties (
 CREATE TABLE IF NOT EXISTS warranty_rules (
   category TEXT PRIMARY KEY,
   years INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS companies (
+  id ${id},
+  name TEXT NOT NULL,
+  supplier INTEGER NOT NULL DEFAULT 0,
+  owner INTEGER NOT NULL DEFAULT 0,
+  contact TEXT,
+  phone TEXT,
+  email TEXT,
+  website TEXT,
+  account TEXT,
+  notes TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS companies_name ON companies(lower(name));
+CREATE TABLE IF NOT EXISTS sites (
+  id ${id},
+  name TEXT NOT NULL,
+  address TEXT,
+  company_id INTEGER REFERENCES companies(id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS sites_name ON sites(lower(name));
+CREATE TABLE IF NOT EXISTS ou_sites (
+  ou TEXT PRIMARY KEY,
+  site_id INTEGER NOT NULL REFERENCES sites(id)
+);
+CREATE TABLE IF NOT EXISTS asset_places (
+  asset_id INTEGER PRIMARY KEY REFERENCES assets(id),
+  site_id INTEGER REFERENCES sites(id),
+  owner_id INTEGER REFERENCES companies(id),
+  ou_site_id INTEGER REFERENCES sites(id)
 );
 CREATE TABLE IF NOT EXISTS places (
   computer_id INTEGER PRIMARY KEY REFERENCES computers(id),

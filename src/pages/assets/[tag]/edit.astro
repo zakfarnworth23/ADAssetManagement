@@ -25,7 +25,7 @@ const value = (key: string) => String((form ? form.get(key) : asset[key as keyof
   <h1>Edit {asset.tag}</h1>
   {error && <p class="error" role="alert">{error}</p>}
   <form method="post" class="stack">
-    <div class="grid"><AssetFields value={value} /></div>
+    <div class="grid"><AssetFields value={value} ouSite={asset.ou_site} /></div>
     <div class="row"><button class="button">Save changes</button><a class="button line" href={page}>Cancel</a></div>
   </form>
 </Layout>

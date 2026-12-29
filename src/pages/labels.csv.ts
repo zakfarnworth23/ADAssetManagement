@@ -9,6 +9,6 @@ export const GET: APIRoute = async ({ url }) => {
   return csvFile(
     'labels.csv',
     ['Tag', 'ID', 'Name', 'Serial', 'Computer', 'Location', 'Organisation', 'QR'],
-    assets.map((a) => [a.tag, a.id, a.name, a.serial, a.hostname, a.location, orgName(), new URL(`/assets/${encodeURIComponent(a.tag)}`, publicUrl()).href]),
+    assets.map((a) => [a.tag, a.id, a.name, a.serial, a.hostname, a.location, a.owner ?? orgName(), new URL(`/assets/${encodeURIComponent(a.tag)}`, publicUrl()).href]),
   );
 };

@@ -1,5 +1,6 @@
 import { all, audit, ConflictError, getSetting, one, toId, write, type Actor, type Statement, type Value } from './db.ts';
 import { assetPrefix } from './env.ts';
+import { linkOf, placeByOu } from './sites.ts';
 
 export const categories = [
   'Laptop', 'Desktop', 'Tablet', 'Server', 'Virtual machine', 'Computer', 'Monitor', 'Projector', 'Interactive display',
@@ -38,6 +39,15 @@ export interface Asset {
   /** When the warranty ends, from the best source there is, and which source that was. */
   warranty_ends: string | null;
   warranty_source: 'typed' | 'computer' | 'rule' | null;
+  /** Where it is: the site someone chose, or else the one its OU is linked to. */
+  site: string | null;
+  /** Whose it is: the company someone chose, or else the one its site belongs to. */
+  owner: string | null;
+  /** What someone chose, if anything. */
+  site_id: number | null;
+  owner_id: number | null;
+  /** The site from its OU, whether or not someone chose another. */
+  ou_site: string | null;
 }
 
 export interface Person {
@@ -58,10 +68,13 @@ const reported = '(SELECT v.ends FROM warranties v WHERE v.hostname = lower(a.ho
 /** A date someone typed, or else one the computer reported, or else the purchase date plus the usual years. */
 export const WARRANTY_ENDS = `COALESCE(a.warranty_until, ${reported},
   (CAST(substr(a.purchase_date, 1, 4) AS INTEGER) + w.years) || replace(substr(a.purchase_date, 5), '-02-29', '-02-28'))`;
-const from = 'FROM assets a LEFT JOIN people p ON p.id = a.holder_id LEFT JOIN warranty_rules w ON w.category = a.category';
+const from = `FROM assets a LEFT JOIN people p ON p.id = a.holder_id LEFT JOIN warranty_rules w ON w.category = a.category
+  LEFT JOIN asset_places x ON x.asset_id = a.id LEFT JOIN sites s ON s.id = COALESCE(x.site_id, x.ou_site_id)
+  LEFT JOIN companies o ON o.id = COALESCE(x.owner_id, s.company_id)`;
 const select = `SELECT a.*, p.name AS holder, p.active AS holder_active, ${WARRANTY_ENDS} AS warranty_ends,
   CASE WHEN a.warranty_until IS NOT NULL THEN 'typed' WHEN ${reported} IS NOT NULL THEN 'computer'
-       WHEN a.purchase_date IS NOT NULL AND w.years IS NOT NULL THEN 'rule' END AS warranty_source
+       WHEN a.purchase_date IS NOT NULL AND w.years IS NOT NULL THEN 'rule' END AS warranty_source,
+  s.name AS site, o.name AS owner, x.site_id, x.owner_id, (SELECT u.name FROM sites u WHERE u.id = x.ou_site_id) AS ou_site
   ${from}`;
 
 const isoDate = (date: Date) => date.toLocaleDateString('sv-SE', { timeZone: 'Europe/London' });
@@ -81,19 +94,28 @@ export interface Filters {
   status?: string;
   category?: string;
   show?: string;
+  /** The number of a site or an owner, or 'none'. */
+  site?: string;
+  owner?: string;
+  supplier?: string;
 }
 
 async function where(filters: Filters) {
   const parts: string[] = [];
   const args: Value[] = [];
   if (filters.q) {
-    const columns = ['a.tag', 'a.name', 'a.category', 'a.serial', 'a.hostname', 'a.manufacturer', 'a.model', 'a.location', 'p.name', 'p.username'];
+    const columns = ['a.tag', 'a.name', 'a.category', 'a.serial', 'a.hostname', 'a.manufacturer', 'a.model', 'a.location', 'a.supplier', 's.name', 'o.name', 'p.name', 'p.username'];
     const id = toId(filters.q.match(/^(?:id\s*)?(\d{1,10})$/i)?.[1]) ?? 0;
     parts.push(`(a.id = ? OR ${columns.map((c) => `lower(${c}) LIKE lower(?) ESCAPE '\\'`).join(' OR ')})`);
     args.push(id, ...columns.map(() => like(filters.q!)));
   }
   if (filters.status) (parts.push('a.status = ?'), args.push(filters.status));
   if (filters.category) (parts.push('a.category = ?'), args.push(filters.category));
+  for (const [value, column] of [[filters.site, 's.id'], [filters.owner, 'o.id']] as const) {
+    if (value === 'none') parts.push(`${column} IS NULL`);
+    else if (value) (parts.push(`${column} = ?`), args.push(toId(value) ?? 0));
+  }
+  if (filters.supplier) (parts.push('lower(a.supplier) = lower(?)'), args.push(filters.supplier));
   if (filters.show === 'overdue') (parts.push('a.due_at < ?'), args.push(today()));
   if (filters.show === 'leavers') parts.push('p.active = 0');
   const inUse = "a.status NOT IN ('retired','lost')";
@@ -188,6 +210,15 @@ function readFields(form: FormData): Record<(typeof columns)[number], Value> {
   };
 }
 
+/** The site and owner chosen on a form. Blank means none, and missing means leave it alone. */
+const readLinks = async (form: FormData) => ({ site_id: await linkOf(form, 'site_id', 'sites'), owner_id: await linkOf(form, 'owner_id', 'companies') });
+
+const saveLinks = (site: number | null, owner: number | null, by: 'id' | 'tag', key: Value): Statement => ({
+  sql: `INSERT INTO asset_places (asset_id, site_id, owner_id) SELECT id, CAST(? AS INTEGER), CAST(? AS INTEGER) FROM assets WHERE ${by} = ?
+        ON CONFLICT(asset_id) DO UPDATE SET site_id = excluded.site_id, owner_id = excluded.owner_id`,
+  args: [site, owner, key],
+});
+
 export async function nextNumber(prefix: string) {
   const row = await one<{ n: number | null }>(
     `SELECT MAX(CASE WHEN length(tag) BETWEEN ? AND ? AND ltrim(substr(tag, ?), '0123456789') = ''
@@ -206,6 +237,7 @@ const hostnameTaken = (name: Value) => new FormError(`Another asset already has 
 /** Create one asset, or several identical ones with consecutive tags. Returns the tags. */
 export async function createAssets(form: FormData, actor: Actor): Promise<string[]> {
   const fields = readFields(form);
+  const links = await readLinks(form);
   const quantity = Number(text(form, 'quantity') ?? 1);
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 200) {
     throw new FormError('Quantity must be between 1 and 200.');
@@ -237,8 +269,10 @@ export async function createAssets(form: FormData, actor: Actor): Promise<string
             sql: 'INSERT INTO audit (asset_id, actor, ip, detail) SELECT id, ?, ?, ? FROM assets WHERE tag = ?',
             args: [actor.name, actor.ip, 'Added to the register', tag],
           },
+          ...(links.site_id || links.owner_id ? [saveLinks(links.site_id ?? null, links.owner_id ?? null, 'tag', tag)] : []),
         ]),
       );
+      if (fields.hostname) await placeByOu();
       return tags;
     } catch (error) {
       if (isDuplicate(error, 'hostname')) throw hostnameTaken(fields.hostname);
@@ -252,20 +286,24 @@ export async function createAssets(form: FormData, actor: Actor): Promise<string
 export async function updateAsset(asset: Asset, form: FormData, actor: Actor) {
   const fields = readFields(form);
   const changed = columns.filter((c) => fields[c] !== asset[c]);
-  if (!changed.length) return;
+  const links = await readLinks(form);
+  const [site, owner] = [links.site_id === undefined ? asset.site_id : links.site_id, links.owner_id === undefined ? asset.owner_id : links.owner_id];
+  const moved = [...(site !== asset.site_id ? ['site'] : []), ...(owner !== asset.owner_id ? ['owner'] : [])];
+  if (!changed.length && !moved.length) return;
   const statements: Statement[] = [
-    {
-      sql: `UPDATE assets SET ${changed.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`,
-      args: [...changed.map((c) => fields[c]), asset.id],
-    },
+    ...(changed.length
+      ? [{ sql: `UPDATE assets SET ${changed.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, args: [...changed.map((c) => fields[c]), asset.id] }]
+      : []),
+    ...(moved.length ? [saveLinks(site, owner, 'id', asset.id)] : []),
     audit(
       actor,
-      `Edited ${changed.map((c) => (c === 'hostname' ? 'computer name' : c.replaceAll('_', ' '))).join(', ')}`,
+      `Edited ${[...changed.map((c) => (c === 'hostname' ? 'computer name' : c.replaceAll('_', ' '))), ...moved].join(', ')}`,
       asset.id,
     ),
   ];
   try {
     await write(statements);
+    if (changed.includes('hostname')) await placeByOu();
   } catch (error) {
     if (isDuplicate(error, 'hostname')) throw hostnameTaken(fields.hostname);
     throw error;

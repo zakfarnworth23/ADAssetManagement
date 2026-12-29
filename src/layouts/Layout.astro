@@ -16,8 +16,12 @@ const links = user && [
   ['Overview', '/'],
   ['Assets', '/assets'],
   ['Warranty', '/warranty'],
-  ...(can(user, 'Admin') ? [['Agent', '/agent'], ['Audit log', '/audit'], ['Updates', '/updates']] : []),
+  ['Sites', '/sites'],
+  ['Companies', '/companies'],
+  ...(can(user, 'Admin') ? [['Admin', '/agent']] : []),
 ];
+const adminPages = [['Agent', '/agent'], ['Import', '/import'], ['Audit log', '/audit'], ['Updates', '/updates']];
+const inAdmin = adminPages.some(([name]) => name === section);
 const environment = env('ENVIRONMENT_NAME');
 ---
 <!doctype html>
@@ -36,14 +40,14 @@ const environment = env('ENVIRONMENT_NAME');
         <a class="brand" href="/">Asset Desk{environment && <span>{environment}</span>}</a>
         {user && (
           <nav aria-label="Main">
-            {links!.map(([name, href]) => <a href={href} aria-current={name === section ? 'page' : undefined}>{name}</a>)}
+            {links!.map(([name, href]) => <a href={href} aria-current={name === section || (name === 'Admin' && inAdmin) ? 'page' : undefined}>{name}</a>)}
           </nav>
           <form class="scan" action="/scan" data-search><input name="code" aria-label="Scan a label, or type a tag, ID or serial number" placeholder="Scan, or search" autocomplete="off" required /></form>
           <form class="who" method="post" action="/logout"><span title={user.name}>{user.name}</span><button>Sign out</button></form>
         )}
       </div>
     </header>
-    <main data-live={live}><slot /></main>
+    <main data-live={live}>{user && inAdmin && <nav class="kinds" aria-label="Admin">{adminPages.map(([name, href]) => <a href={href} aria-current={name === section ? 'page' : undefined}>{name}</a>)}</nav>}<slot /></main>
     {user && <footer><a href="/terms">Terms of use</a>{live && <span><span class="dot on"></span>This page updates by itself</span>}</footer>}
   </body>
 </html>

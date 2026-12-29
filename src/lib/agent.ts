@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { placeByOu } from './sites.ts';
 import { reportedWarranty } from './warranty.ts';
 import { all, audit, getSetting, one, write, type Actor, type Statement, type Value } from './db.ts';
 import { FormError, isDuplicate, nextNumber } from './assets.ts';
@@ -169,6 +170,7 @@ export async function saveReport(report: Row) {
     putSetting('agent_status', JSON.stringify(status)),
   ]);
   await registerComputers();
+  await placeByOu();
   return status;
 }
 
@@ -247,7 +249,9 @@ export async function chooseOUs(picked: string[], actor: Actor) {
     putSetting('register_ous', JSON.stringify(top)),
     audit(actor, `Chose the OUs for the register: ${top.length ? top.join('; ').slice(0, 1500) : 'none'}`),
   ]);
-  return registerComputers();
+  const added = await registerComputers();
+  await placeByOu();
+  return added;
 }
 
 const agentActor: Actor = { name: 'Active Directory agent', ip: null };

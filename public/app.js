@@ -1,3 +1,12 @@
+// Ask before removing something.
+document.addEventListener('click', (event) => {
+  const button = event.target.closest?.('[data-confirm]');
+  if (button && !confirm(button.dataset.confirm)) event.preventDefault();
+});
+document.addEventListener('change', ({ target }) => {
+  if (target.dataset?.go) location.href = target.dataset.go;
+});
+
 // Everything inside the page's main part. It runs again each time that part is brought up to date.
 function start() {
   // The number of selected assets, on the asset list.

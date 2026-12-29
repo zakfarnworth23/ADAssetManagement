@@ -1,0 +1,57 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import { countAssets, FormError } from '../../lib/assets.ts';
+import { toId } from '../../lib/db.ts';
+import { getCompany, removeCompany, saveCompany } from '../../lib/sites.ts';
+
+const id = toId(Astro.params.id);
+const company = id ? await getCompany(id) : undefined;
+if (!company && Astro.params.id !== 'new') return new Response('There is no company here.', { status: 404 });
+
+let form: FormData | undefined;
+let error = '';
+if (Astro.request.method === 'POST') {
+  form = await Astro.request.formData();
+  try {
+    if (form.get('action') === 'remove' && company) await removeCompany(company, Astro.locals.user);
+    else await saveCompany(company, form, Astro.locals.user);
+    return Astro.redirect('/companies', 303);
+  } catch (e) {
+    if (!(e instanceof FormError)) throw e;
+    error = e.message;
+  }
+}
+const params = Astro.url.searchParams;
+const value = (key: string) => String((form ? form.get(key) : company ? company[key as keyof typeof company] : key === 'name' ? params.get('name')?.slice(0, 200) : '') ?? '');
+const is = (kind: 'supplier' | 'owner') => (form ? form.getAll('kind').includes(kind) : company ? Boolean(company[kind]) : (params.get('kind') ?? 'supplier') === kind);
+const [supplied, owned] = company ? await Promise.all([countAssets({ supplier: company.name }), countAssets({ owner: String(company.id) })]) : [0, 0];
+---
+<Layout title={company?.name ?? 'Add company'} section="Companies">
+  <h1>{company?.name ?? 'Add company'}</h1>
+  {error && <p class="error" role="alert">{error}</p>}
+  {(supplied > 0 || owned > 0) && (
+    <div class="row">
+      {supplied > 0 && <a class="button line" href={`/assets?supplier=${encodeURIComponent(company!.name)}`}>{supplied} supplied</a>}
+      {owned > 0 && <a class="button line" href={`/assets?owner=${company!.id}`}>{owned} owned</a>}
+      {company!.website && <a class="button line" href={company!.website} rel="noreferrer" target="_blank">Open website</a>}
+    </div>
+  )}
+  <form method="post" class="stack">
+    <fieldset class="row">
+      <label class="check"><input type="checkbox" name="kind" value="supplier" checked={is('supplier')} />Supplies or supports devices</label>
+      <label class="check"><input type="checkbox" name="kind" value="owner" checked={is('owner')} />Owns devices</label>
+    </fieldset>
+    <p class="muted">An owner’s name goes on the labels of its devices.</p>
+    <div class="grid">
+      <label class="field">Name<input name="name" required maxlength="200" value={value('name')} /></label>
+      <label class="field">Account number<input name="account" maxlength="200" value={value('account')} /></label>
+      <label class="field">Contact<input name="contact" maxlength="200" value={value('contact')} /></label>
+      <label class="field">Phone<input name="phone" type="tel" maxlength="200" value={value('phone')} /></label>
+      <label class="field">Email<input name="email" type="email" maxlength="200" value={value('email')} /></label>
+      <label class="field">Website<input name="website" maxlength="500" value={value('website')} placeholder="https://example.com" /></label>
+      <label class="field wide">Notes<textarea name="notes" rows="3" maxlength="5000">{value('notes')}</textarea></label>
+    </div>
+    <div class="row"><button class="button" name="action" value="save">Save company</button><a class="button line" href="/companies">Cancel</a>
+      {company && <button class="button line" name="action" value="remove" formnovalidate data-confirm={`Remove ${company.name}? Its devices stay.`}>Remove</button>}</div>
+  </form>
+</Layout>

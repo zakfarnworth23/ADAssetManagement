@@ -1,11 +1,11 @@
 ---
 import { env, orgName, publicUrl } from '../lib/env.ts';
 import { barcode, qrCode } from '../lib/labels.ts';
-interface Props { asset: { id: number; tag: string; name: string }; code?: string }
+interface Props { asset: { id: number; tag: string; name: string; owner?: string | null }; code?: string }
 const { asset, code = 'qr' } = Astro.props;
 const address = new URL(`/assets/${encodeURIComponent(asset.tag)}`, publicUrl()).href;
 const test = env('ENVIRONMENT_NAME');
-const owner = test ? `${test}: not for use` : orgName();
+const owner = test ? `${test}: not for use` : (asset.owner ?? orgName());
 ---
 {code === 'code128' ? (
   <div class="label code128"><div class="item">{owner}</div><Fragment set:html={barcode(asset.tag)} /><div><b>{asset.tag}</b> <span class="id">ID {asset.id}</span></div></div>

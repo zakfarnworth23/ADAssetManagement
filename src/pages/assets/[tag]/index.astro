@@ -7,6 +7,7 @@ import Device from '../../../components/Device.astro';
 import { askOnOpening, computerDetails, computerLogon, computerNamed } from '../../../lib/agent.ts';
 import { assignAsset, FormError, getAsset, history, setStatus, showDate, showTime, statuses } from '../../../lib/assets.ts';
 import { can } from '../../../lib/auth.ts';
+import { companyNamed } from '../../../lib/sites.ts';
 
 const asset = await getAsset(Astro.params.tag!);
 if (!asset) return new Response('There is no asset with that tag.', { status: 404 });
@@ -35,6 +36,8 @@ const details = [
   ['Category', asset.category],
   ['Computer name', asset.hostname],
   ['Serial number', asset.serial !== hardware?.data.serial && asset.serial],
+  ['Site', asset.site && `${asset.site}${asset.site_id ? '' : ' (from its OU)'}`],
+  ['Owner', asset.owner],
   ['Location', asset.location],
   ['Make and model', !hardware?.at && [asset.manufacturer, asset.model].filter(Boolean).join(' ')],
   ['System', !hardware?.at && computer?.os],
@@ -43,6 +46,7 @@ const details = [
   ['Supplier', asset.supplier],
   ['Cost', asset.cost === null ? '' : asset.cost.toLocaleString('en-GB', { style: 'currency', currency: 'GBP' })],
 ].filter(([, value]) => value);
+const supplier = tech ? await companyNamed(asset.supplier) : undefined;
 const others = Object.entries(statuses).filter(([key]) => key !== asset.status && key !== 'assigned' && key !== 'stock');
 ---
 <Layout title={`${asset.tag} ${asset.name}`} section="Assets" live>
@@ -75,7 +79,7 @@ const others = Object.entries(statuses).filter(([key]) => key !== asset.status &
       </section>
       {asset.category !== 'Virtual machine' && <Warranty asset={asset} maker={asset.manufacturer ?? hardware?.data.manufacturer ?? asset.name} />}
       <section class="ruled stack">
-        <dl>{details.map(([name, value]) => <div><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+        <dl>{details.map(([name, value]) => <div><dt>{name}</dt><dd>{name === 'Supplier' && supplier ? <a href={`/companies/${supplier.id}`}>{value}</a> : value}</dd></div>)}</dl>
         {asset.notes && <p class="notes">{asset.notes}</p>}
         {tech && <div><a class="button line" href={`${page}/edit`}>Edit details</a></div>}
       </section>

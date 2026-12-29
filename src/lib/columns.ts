@@ -18,6 +18,8 @@ export const columns = {
   status: { name: 'Status', sort: 'a.status' },
   holder: { name: 'With', sort: 'lower(p.name)' },
   due: { name: 'Due back', sort: 'a.due_at' },
+  site: { name: 'Site', sort: 'lower(s.name)' },
+  owner: { name: 'Owner', sort: 'lower(o.name)' },
   location: { name: 'Location', sort: 'lower(a.location)' },
   hostname: { name: 'Computer name', sort: 'lower(a.hostname)' },
   manufacturer: { name: 'Maker', sort: 'lower(a.manufacturer)' },
