@@ -18,7 +18,7 @@ const update = known && newest && isNewer(newest.version, installed) ? newest : 
 const agentOld = agent && /^\d+\.\d+\.\d+$/.test(agent.version) && isNewer(AGENT_VERSION, agent.version);
 const checked = state && new Date(state.at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London' });
 ---
-<Layout title="Updates" section="Updates">
+<Layout title="Updates" section="Updates" live>
   <div class="row between">
     <h1>{update ? `Version ${update.version} is ready` : known && newest ? 'You have the newest version' : 'Updates'}</h1>
     {!updatesOff() && <form method="post"><button class="button line">Check now</button></form>}

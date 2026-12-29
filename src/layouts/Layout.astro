@@ -5,9 +5,12 @@ import '../styles/app.css';
 import '../styles/labels.css';
 import { can } from '../lib/auth.ts';
 import { env } from '../lib/env.ts';
+import { installedVersion } from '../lib/updates.ts';
 
-interface Props { title: string; section?: string }
+interface Props { title: string; section?: string; /** Whether the page keeps itself up to date. */ live?: boolean }
 const { title, section } = Astro.props;
+// The answer to a form can hold something that is shown only once, so leave that alone.
+const live = Astro.props.live && Astro.request.method === 'GET';
 const { user } = Astro.locals;
 const links = user && [
   ['Overview', '/'],
@@ -17,7 +20,7 @@ const links = user && [
 const environment = env('ENVIRONMENT_NAME');
 ---
 <!doctype html>
-<html lang="en-GB">
+<html lang="en-GB" data-version={installedVersion()}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width" />
@@ -39,7 +42,7 @@ const environment = env('ENVIRONMENT_NAME');
         )}
       </div>
     </header>
-    <main><slot /></main>
-    {user && <footer><a href="/terms">Terms of use</a></footer>}
+    <main data-live={live}><slot /></main>
+    {user && <footer><a href="/terms">Terms of use</a>{live && <span><span class="dot on"></span>This page updates by itself</span>}</footer>}
   </body>
 </html>

@@ -54,7 +54,7 @@ export async function startSession(cookies: AstroCookies, user: User) {
   setCookie(cookies, 'session', id, MAX_AGE);
 }
 
-export async function currentUser(cookies: AstroCookies, ip: string | null): Promise<User | undefined> {
+export async function currentUser(cookies: AstroCookies, ip: string | null, active = true): Promise<User | undefined> {
   const id = cookies.get(cookieName('session'))?.value;
   if (!id) return undefined;
   const now = Date.now();
@@ -63,7 +63,7 @@ export async function currentUser(cookies: AstroCookies, ip: string | null): Pro
     [sha256(id), now, now - IDLE],
   );
   if (!session || !roles.includes(session.role)) return undefined;
-  if (now - session.seen_at > 5 * 60_000) {
+  if (active && now - session.seen_at > 5 * 60_000) {
     await write([{ sql: 'UPDATE sessions SET seen_at = ? WHERE id_hash = ?', args: [now, sha256(id)] }]);
   }
   return { name: session.name, username: session.username, role: session.role, ip };

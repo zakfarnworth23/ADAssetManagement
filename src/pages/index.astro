@@ -31,7 +31,7 @@ const update = can(user, 'Admin') ? knownUpdate() : undefined;
 const minutes = agent ? Math.round((Date.now() - Date.parse(agent.at)) / 60_000) : 0;
 const ago = minutes >= 120 ? `${Math.round(minutes / 60)} hours` : `${minutes} minutes`;
 ---
-<Layout title="Overview" section="Overview">
+<Layout title="Overview" section="Overview" live>
   <div class="row between">
     <h1>{total} {total === 1 ? 'asset' : 'assets'}{chase > 0 && `, ${chase} to chase`}</h1>
     {can(user, 'Technician') && <div class="row">{agent && <form method="post" action="/refresh"><button class="button line">Refresh from computers</button></form>}<a class="button" href="/assets/new">Add asset</a></div>}

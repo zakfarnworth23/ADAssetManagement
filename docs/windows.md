@@ -52,7 +52,7 @@ signs in, unlocks or signs out, which shows within a minute or two, and only the
   so no computer can fill the server's disk. Each computer can add a file but not see, change or delete another's. Windows records which
   computer wrote each file, and the agent ignores a file about any other computer.
 - Opening a device's page as a Technician, or pressing **Refresh**, leaves a note there.
-  Computers look every two minutes, so the answer usually shows within 1 to 4 minutes.
+  Computers keep a light watch for it, so the answer usually shows within half a minute.
 
 To change which OUs hand in details, on the domain controller:
 `.\AssetDeskAgent.ps1 -ChooseOUs`

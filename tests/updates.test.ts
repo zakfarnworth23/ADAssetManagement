@@ -29,3 +29,10 @@ test('the app knows which agent it carries', () => {
 test('the Agent page can tell whether the agent is the latest', () => {
   assert.deepEqual(['1.0.0', AGENT_VERSION, '99.0.0', 'test', ''].map(agentState), ['old', 'current', 'newer', 'unknown', 'unknown']);
 });
+
+test('systems and makers are recognised', async () => {
+  const { brandOf, systemOf } = await import('../src/lib/brands.ts');
+  const names = ['Windows 11 Education', 'Windows Server 2022 Standard', 'Ubuntu 24.04', 'pc-linux-gnu', 'Red Hat Enterprise Linux', 'macOS', '', null];
+  assert.deepEqual(names.map((n) => systemOf(n)?.name), ['Windows', 'Windows', 'Ubuntu', 'Linux', 'Red Hat', 'macOS', undefined, undefined]);
+  assert.deepEqual(['Dell Inc.', 'LENOVO', 'QEMU', 'Nobody'].map((n) => brandOf(n)?.name), ['Dell', 'Lenovo', 'QEMU', undefined]);
+});

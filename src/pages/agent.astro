@@ -24,7 +24,7 @@ const appUpdate = knownUpdate();
 const [agent, hasToken, computers, places] = await Promise.all([agentStatus(), hasAgentToken(), listComputers(q, unregistered), domainTree()]);
 const state = agent && agentState(agent.version);
 ---
-<Layout title="Active Directory agent" section="Agent">
+<Layout title="Active Directory agent" section="Agent" live>
   <div class="columns">
     <section class="stack">
       <h1>{!agent ? 'Connect Active Directory' : agent.late ? `${agent.host} has stopped reporting` : `${agent.host} is reporting`}</h1>

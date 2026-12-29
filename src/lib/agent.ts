@@ -422,10 +422,10 @@ export async function computerDetails(computerId: number | undefined): Promise<(
 
 /**
  * Someone opened this device's page, so ask the computer how it is now, including who is signed in.
- * Not if it answered in the last few minutes, or has never answered: that one may not have the policy.
+ * Not if it answered in the last minute, or has never answered: that one may not have the policy.
  */
 export async function askOnOpening(computerId: number, details: Details & { waiting: string }) {
-  if (!details.at || details.waiting || Date.now() - Date.parse(details.at) < 3 * 60_000) return details;
+  if (!details.at || details.waiting || Date.now() - Date.parse(details.at) < 60_000) return details;
   const now = new Date().toISOString();
   await write([{ sql: 'INSERT INTO refreshes (computer_id, at) VALUES (?, ?) ON CONFLICT(computer_id) DO NOTHING', args: [computerId, now] }]);
   return { ...details, waiting: now };

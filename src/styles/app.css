@@ -220,3 +220,8 @@ th[aria-sort] { color: var(--ink); } th[aria-sort]::after { content: ' ↑'; } t
 .spinner { display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px; border: 2px solid var(--line); border-top-color: var(--ink); border-radius: 50%; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+.system { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-weight: 600; font-size: 16px; }
+td .system { margin: 0; font-weight: 400; } .system svg { width: 20px; height: 20px; flex: none; }
+footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+footer span { display: inline-flex; align-items: center; gap: 8px; } footer .dot { width: 9px; height: 9px; }

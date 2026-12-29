@@ -54,6 +54,19 @@ Get-ChildItem "$DevicesFolder\inbox" | Remove-Item -Force
 Set-Requests @()
 Assert (-not (Get-ChildItem "$DevicesFolder\requests")) 'finished requests are cleared'
 
+# On its watch, it answers a request within seconds.
+Get-ChildItem "$DevicesFolder\inbox" | Remove-Item -Force
+$watch = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$env:RUNNER_TEMP\details.ps1`" -Share `"$DevicesFolder`" -WatchMinutes 1 -Users"
+Start-Sleep -Seconds 12
+$quiet = @(Get-ChildItem "$DevicesFolder\inbox" -Filter *.json).Count
+Set-Requests @($env:COMPUTERNAME)
+$clock = [Diagnostics.Stopwatch]::StartNew()
+while ($clock.Elapsed.TotalSeconds -lt 40 -and @(Get-ChildItem "$DevicesFolder\inbox" -Filter *.json).Count -le $quiet) { Start-Sleep -Milliseconds 300 }
+Assert ($quiet -eq 0 -and $clock.Elapsed.TotalSeconds -lt 30) "on its watch, it stays quiet, then answers a request in $([math]::Round($clock.Elapsed.TotalSeconds)) seconds"
+Assert ($watch.WaitForExit(75000) -and $watch.ExitCode -eq 0) 'and it ends by itself'
+Set-Requests @()
+Get-ChildItem "$DevicesFolder\inbox" | Remove-Item -Force
+
 # --- Who wrote it? Local accounts stand in for computer accounts. ---
 $plain = "Aa1!$([guid]::NewGuid())".Substring(0, 14)
 $password = ConvertTo-SecureString $plain -AsPlainText -Force
@@ -134,7 +147,7 @@ $registered = Register-ScheduledTask -TaskName 'policy test' -Xml $task
 $kinds = @($registered.Triggers | ForEach-Object { $_.CimClass.CimClassName })
 Assert ($kinds -contains 'MSFT_TaskLogonTrigger' -and $kinds -contains 'MSFT_TaskEventTrigger' -and @($kinds -eq 'MSFT_TaskSessionStateChangeTrigger').Count -eq 3) "it runs when someone signs in, unlocks, connects or signs out ($($kinds.Count) triggers)"
 Assert ((New-TaskXml 'x' 'y' $false) -notmatch 'LogonTrigger|EventTrigger|SessionStateChange|-Users') 'but not where nobody chose to show who is signed in'
-Assert ($registered.Actions[0].Arguments -match '-Share "\\\\dc01\.corp\.test\\AssetDesk\$" -Users$') 'Windows accepts the scheduled task in the policy'
+Assert ($registered.Actions[0].Arguments -match '-Share "\\\\dc01\.corp\.test\\AssetDesk\$" -WatchMinutes 10 -Users$') 'Windows accepts the scheduled task in the policy'
 
 # --- The domain tree ---
 function Get-ADDomain { [pscustomobject]@{ DistinguishedName = 'DC=corp,DC=test'; DNSRoot = 'corp.test'; ComputersContainer = 'CN=Computers,DC=corp,DC=test' } }

@@ -2,7 +2,7 @@
 # Asset Desk: reads this computer's own hardware details and hands them in. Group Policy runs it.
 # It changes nothing here, needs no password, and leaves out files and installed programs. It says who
 # is signed in only with -Users, which the person installing the agent has to choose.
-param([Parameter(Mandatory)][string]$Share, [switch]$Users)
+param([Parameter(Mandatory)][string]$Share, [switch]$Users, [ValidateRange(0, 30)][int]$WatchMinutes = 0)
 
 $ErrorActionPreference = 'Stop'
 $folder = Join-Path $env:ProgramData 'AssetDesk'
@@ -98,33 +98,54 @@ function Get-Session {
     @{ users = $open; last = $last }
 }
 
-# Off the school network there is nowhere to hand it in, so try again next time.
-if (-not (Get-Quietly { Test-Path "$Share\inbox" })) { exit 0 }
-$last = Get-Quietly { Get-Content $memory -Raw | ConvertFrom-Json }
-$asked = Get-Quietly { (Get-Item "$Share\requests\$env:COMPUTERNAME").LastWriteTimeUtc.Ticks.ToString() }
-$age = if ("$($last.sent)" -match '^\d+$') { [datetime]::UtcNow - [datetime]::new([long]$last.sent) } else { [timespan]::MaxValue }
-$full = $age.TotalHours -ge 24 -or $age.TotalHours -lt 0 -or ($asked -and $asked -ne $last.asked)
+# Looks once whether there is something to hand in, and does so.
+function Invoke-Check {
+    # Off the school network there is nowhere to hand it in, so try again next time.
+    if (-not (Get-Quietly { Test-Path "$Share\inbox" })) { return }
+    $last = Get-Quietly { Get-Content $memory -Raw | ConvertFrom-Json }
+    $asked = Get-Quietly { (Get-Item "$Share\requests\$env:COMPUTERNAME" -ErrorAction Stop).LastWriteTimeUtc.Ticks.ToString() }
+    $age = if ("$($last.sent)" -match '^\d+$') { [datetime]::UtcNow - [datetime]::new([long]$last.sent) } else { [timespan]::MaxValue }
+    $full = $age.TotalHours -ge 24 -or $age.TotalHours -lt 0 -or ($asked -and $asked -ne $last.asked)
 
-# Who is signed in goes as soon as it changes, and every half hour to show that this computer is on.
-$session = $null; $names = $null; $tell = $false
-if ($Users) {
-    $session = Get-Session
-    $names = ($session.users | ForEach-Object { $_.name }) -join ';'
-    $quiet = if ("$($last.told)" -match '^\d+$') { [datetime]::UtcNow - [datetime]::new([long]$last.told) } else { [timespan]::MaxValue }
-    $tell = $names -ne "$($last.names)" -or $quiet.TotalMinutes -ge 30 -or $quiet.TotalMinutes -lt 0
+    # Who is signed in goes as soon as it changes, and every half hour to show that this computer is on.
+    $session = $null; $names = $null; $tell = $false
+    if ($Users) {
+        # A quick look first. Asking Windows who owns each desktop is slower, so do that only when needed.
+        $desktops = (Get-Process explorer -ErrorAction SilentlyContinue | Sort-Object Id | ForEach-Object { "$($_.Id)" }) -join ','
+        $quiet = if ("$($last.told)" -match '^\d+$') { [datetime]::UtcNow - [datetime]::new([long]$last.told) } else { [timespan]::MaxValue }
+        $due = $quiet.TotalMinutes -ge 30 -or $quiet.TotalMinutes -lt 0
+        if ($full -or $due -or $desktops -ne $script:desktops) {
+            $session = Get-Session
+            $names = ($session.users | ForEach-Object { $_.name }) -join ';'
+            $tell = $due -or $names -ne "$($last.names)"
+            $script:desktops = $desktops
+        }
+    }
+    if (-not $full -and -not $tell) { return }
+
+    $details = if ($full) { Get-Details } else { @{} }
+    if ($Users) { $details.session = $session }
+    $name = "$env:COMPUTERNAME.$([guid]::NewGuid().ToString('N'))"
+    [IO.File]::WriteAllText("$Share\inbox\$name.tmp", ($details | ConvertTo-Json -Depth 5 -Compress))
+    # Not Rename-Item: PowerShell first looks around the folder, which computers are not allowed to do.
+    [IO.File]::Move("$Share\inbox\$name.tmp", "$Share\inbox\$name.json")
+    New-Item -ItemType Directory -Path $folder -Force | Out-Null
+    $now = [datetime]::UtcNow.Ticks.ToString()
+    # Plain text throughout: Windows PowerShell saves an empty value as {}, which can't be read back.
+    $note = @{ sent = "$($last.sent)"; asked = "$($last.asked)"; names = "$($last.names)"; told = "$($last.told)" }
+    if ($full) { $note.sent = $now; $note.asked = "$asked" }
+    if ($Users) { $note.names = "$names"; $note.told = $now }
+    $note | ConvertTo-Json | Set-Content $memory -Encoding UTF8
 }
-if (-not $full -and -not $tell) { exit 0 }
 
-$details = if ($full) { Get-Details } else { @{} }
-if ($Users) { $details.session = $session }
-$name = "$env:COMPUTERNAME.$([guid]::NewGuid().ToString('N'))"
-[IO.File]::WriteAllText("$Share\inbox\$name.tmp", ($details | ConvertTo-Json -Depth 5 -Compress))
-# Not Rename-Item: PowerShell first looks around the folder, which computers are not allowed to do.
-[IO.File]::Move("$Share\inbox\$name.tmp", "$Share\inbox\$name.json")
-New-Item -ItemType Directory -Path $folder -Force | Out-Null
-$now = [datetime]::UtcNow.Ticks.ToString()
-# Plain text throughout: Windows PowerShell saves an empty value as {}, which can't be read back.
-$note = @{ sent = "$($last.sent)"; asked = "$($last.asked)"; names = "$names"; told = '' }
-if ($full) { $note.sent = $now; $note.asked = "$asked" }
-if ($Users) { $note.told = $now }
-$note | ConvertTo-Json | Set-Content $memory -Encoding UTF8
+# Keep a light watch, so that someone looking at this computer in Asset Desk gets an answer in seconds.
+# Group Policy starts this again soon after it ends. On battery it looks less often.
+$script:desktops = $null
+$end = (Get-Date).AddMinutes($WatchMinutes)
+$wait = if ((Get-Class Win32_Battery | Select-Object -First 1).BatteryStatus -eq 1) { 45 } else { 10 }
+while ($true) {
+    Invoke-Check
+    if ((Get-Date).AddSeconds($wait) -ge $end) { break }
+    Start-Sleep -Seconds $wait
+}
+exit 0

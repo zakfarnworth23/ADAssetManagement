@@ -106,7 +106,9 @@ export const onRequest = defineMiddleware(async (context, next) => {
 
   context.locals.ip = visitorAddress(context.clientAddress, request.headers.get('x-forwarded-for'));
   if (needed !== 'anyone') {
-    const user = await currentUser(cookies, context.locals.ip);
+    context.locals.live = reading && request.headers.has('x-live');
+    // A page left open must not keep someone signed in, so it doesn't count as using the app.
+    const user = await currentUser(cookies, context.locals.ip, !context.locals.live);
     if (!user) {
       if (!reading || context.routePattern.startsWith('/api/')) return protect(plain(401, 'Sign in first.'));
       const to = context.url.pathname + context.url.search;

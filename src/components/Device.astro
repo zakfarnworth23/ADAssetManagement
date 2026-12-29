@@ -2,7 +2,7 @@
 import DevicePicture from './DevicePicture.astro';
 import { agentStatus, type Computer, type Details, type Logon } from '../lib/agent.ts';
 import { showDate, type Asset } from '../lib/assets.ts';
-import { brandOf } from '../lib/brands.ts';
+import { brandOf, systemOf } from '../lib/brands.ts';
 import { showBytes } from '../lib/inventory.ts';
 
 interface Props { asset: Asset; computer: Computer; details: Details & { waiting: string }; tech: boolean; logon?: Logon }
@@ -11,6 +11,10 @@ const { os, cpu, memory, security, battery } = data;
 const maker = data.manufacturer ?? asset.manufacturer;
 const brand = brandOf(maker);
 const form = data.form ?? asset.category;
+const systemName = (os?.name ?? computer.os ?? '').replace(/^Microsoft /, '');
+const system = systemOf(systemName);
+// A virtual machine's model is often a line of jargon.
+const model = data.form === 'Virtual machine' ? `${brand?.name ?? 'Virtual'}${brand ? ' virtual' : ''} machine` : (data.model ?? asset.model ?? computer.name);
 const agent = at ? undefined : await agentStatus();
 
 const ago = (iso: string) => {
@@ -20,8 +24,8 @@ const ago = (iso: string) => {
   return minutes < 2880 ? `${Math.round(minutes / 60)} hours ago` : `${Math.round(minutes / 1440)} days ago`;
 };
 const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
-// A computer that is on answers within a few minutes. After that, it is probably off.
-const checking = waiting && Date.now() - Date.parse(waiting) < 10 * 60_000;
+// A computer that is on answers within seconds, or two minutes at most.
+const checking = waiting && Date.now() - Date.parse(waiting) < 3 * 60_000;
 const day = (iso?: string) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? showDate(iso.slice(0, 10)) : '');
 const upDays = os?.started ? Math.floor((Date.now() - Date.parse(os.started)) / 86_400_000) : 0;
 
@@ -41,7 +45,7 @@ const tiles = [
 ].filter((t) => t.main);
 
 const facts = [
-  ['Serial number', data.serial], ['Main board', data.board], ['Asset tag in BIOS', data.assetTag],
+  ['Model', data.form === 'Virtual machine' && data.model], ['Serial number', data.serial], ['Main board', data.board], ['Asset tag in BIOS', data.assetTag],
   ['BIOS', [data.biosVersion, day(data.biosDate)].filter(Boolean).join(', ')],
   ['Windows installed', day(os?.installed)], ['Last update', day(os?.updated)],
   ['Last restarted', os?.started && `${day(os.started)}${upDays > 0 ? ` (${upDays} ${upDays === 1 ? 'day' : 'days'} ago)` : ''}`],
@@ -52,8 +56,9 @@ const facts = [
     <div class="maker">
       {brand ? <svg class="logo" viewBox="0 0 24 24" role="img" aria-label={brand.name} fill={brand.colour}><path d={brand.path} /></svg> : maker && <span class="wordmark">{maker}</span>}
       <div>
-        <div class="big">{data.model ?? asset.model ?? computer.name}</div>
+        <div class="big">{model}</div>
         <div class="muted">{[brand?.name ?? maker, form, computer.name].filter(Boolean).join(' · ')}</div>
+        {systemName && <div class="system">{system && <svg viewBox="0 0 24 24" role="img" aria-label={system.name} fill={system.colour}><path d={system.path} /></svg>}{systemName}</div>}
       </div>
     </div>
     <DevicePicture form={form} />
@@ -90,7 +95,7 @@ const facts = [
     </details>
   )}
   <div class="row between device-foot">
-    <span class="muted">{checking ? <><span class="spinner" aria-hidden="true"></span>Checking with this computer now. This page updates by itself, usually in 1 to 4 minutes.{at && ` Last read ${ago(at)}.`}</> : waiting ? `No answer, so it is probably off. It will answer when it is next on.${at ? ` Last read ${ago(at)}.` : ''}` : at ? `Read from the computer ${ago(at)}` : agent ? 'No hardware details yet. They arrive once this computer has the Asset Desk inventory policy.' : 'Connect the agent to read hardware details.'}</span>
+    <span class="muted">{checking ? <><span class="spinner" aria-hidden="true"></span>Checking with this computer now. It usually answers within half a minute.{at && ` Last read ${ago(at)}.`}</> : waiting ? `No answer, so it is probably off. It will answer when it is next on.${at ? ` Last read ${ago(at)}.` : ''}` : at ? `Read from the computer ${ago(at)}` : agent ? 'No hardware details yet. They arrive once this computer has the Asset Desk inventory policy.' : 'Connect the agent to read hardware details.'}</span>
     {tech && <form method="post" action="/refresh"><input type="hidden" name="tag" value={asset.tag} /><button class="button line" disabled={Boolean(waiting)}>{waiting ? 'Waiting' : 'Refresh'}</button></form>}
   </div>
 </section>

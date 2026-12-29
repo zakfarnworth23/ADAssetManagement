@@ -529,6 +529,27 @@ test('who is signed in is shown only to those who may see it, and goes stale', a
   assert.ok(!(await page()).includes('<script>alert(2)'));
 });
 
+test('a page that keeps itself up to date does not keep anyone signed in, or keep asking computers', async () => {
+  const technician = await as('Technician');
+  const tag = String((await db.execute("SELECT tag FROM assets WHERE hostname = 'AUTO-1'"))[0].tag);
+  const page = (path: string) => technician.get(path, { 'X-Live': '1' });
+  assert.match((await page('/assets')).body, /<main data-live/);
+  assert.doesNotMatch((await technician.get('/assets/new')).body, /<main data-live/);
+  const admin = await as('Admin');
+  assert.doesNotMatch((await admin.post('/agent', 'action=other')).body, /<main data-live/);
+  const old = Date.now() - 50 * 60_000;
+  await db.execute('UPDATE sessions SET seen_at = ?', [old]);
+  assert.equal((await page('/')).status, 200);
+  assert.ok((await db.execute('SELECT seen_at FROM sessions')).every((s) => Number(s.seen_at) === old), 'watching is not using');
+  await db.execute('DELETE FROM refreshes');
+  await db.execute("UPDATE inventory SET at = '2026-12-01T00:00:00.000Z'");
+  await page(`/assets/${tag}`);
+  assert.deepEqual(await db.execute('SELECT * FROM refreshes'), []);
+  await technician.get('/');
+  assert.ok((await db.execute('SELECT seen_at FROM sessions')).some((s) => Number(s.seen_at) > old), 'a person using it is');
+  await db.execute('UPDATE inventory SET at = ?', [new Date().toISOString()] as never);
+});
+
 test('opening a device asks that computer how it is, but not too often', async () => {
   const asked = async () => JSON.parse((await new Browser().send('POST', '/api/report', { body: gzipSync(JSON.stringify({ items: [] })), headers: { Authorization: `Bearer ${inbox}` } })).body).refresh;
   const tag = String((await db.execute("SELECT tag FROM assets WHERE hostname = 'AUTO-1'"))[0].tag);

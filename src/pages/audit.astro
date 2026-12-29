@@ -15,7 +15,7 @@ const rows = await all<{ id: number; at: string; actor: string; detail: string; 
   [before],
 );
 ---
-<Layout title="Audit log" section="Audit log">
+<Layout title="Audit log" section="Audit log" live>
   <div class="row between"><h1>Audit log</h1><form method="post"><button class="button line">Sign everyone out</button></form></div>
   <div class="scroll"><table>
     <thead><tr><th>When</th><th>Who</th><th>What</th><th>Asset</th><th>IP address</th></tr></thead>

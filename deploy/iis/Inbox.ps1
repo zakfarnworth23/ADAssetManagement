@@ -3,8 +3,8 @@
 .SYNOPSIS
   Receives hardware details from computers, on the app server.
 .DESCRIPTION
-  Computers hand their own details in to the encrypted share AssetDesk$. This runs every
-  minute as NETWORK SERVICE, checks which computer wrote each file, and passes the details to
+  Computers hand their own details in to the encrypted share AssetDesk$. This runs all the
+  time as NETWORK SERVICE, checks which computer wrote each file, and passes the details to
   Asset Desk. Setup.ps1 installs it. Do not put it on a domain controller.
 
   The share can hold only 500 MB, so no computer can fill this server's disk.
@@ -186,15 +186,19 @@ function Install-Inbox {
 }
 
 function Register-InboxTask {
+    # An older one may be on its watch. Let the new one take over.
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $action = New-ScheduledTaskAction -Execute $powershell -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$ProgramFolder\Inbox.ps1`""
     $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
     $principal = New-ScheduledTaskPrincipal -UserId 'S-1-5-20' -LogonType ServiceAccount -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+    Start-ScheduledTask -TaskName $TaskName
 }
 
 function Uninstall-Inbox {
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     if (Get-SmbShare -Name $ShareName -ErrorAction SilentlyContinue) { Remove-SmbShare -Name $ShareName -Force }
     Remove-NetFirewallRule -Name 'AssetDeskInbox' -ErrorAction SilentlyContinue
@@ -203,7 +207,12 @@ function Uninstall-Inbox {
 
 if ($Install) { Install-Inbox; return }
 if ($Uninstall) { Uninstall-Inbox; return }
-try { Invoke-Inbox }
+try {
+    # Look every few seconds, so that a computer's answer reaches the app at once. Windows starts this
+    # again within a minute of it ending.
+    $end = (Get-Date).AddMinutes(10)
+    do { Invoke-Inbox; Start-Sleep -Seconds 4 } while ((Get-Date) -lt $end)
+}
 catch {
     Write-Log "Failed: $($_.Exception.Message)"
     exit 1

@@ -28,7 +28,7 @@ if (Astro.request.method === 'POST') {
 const [events, computer] = await Promise.all([history(asset.id), computerNamed(asset.hostname)]);
 const tech = can(Astro.locals.user, 'Technician');
 const saved = await computerDetails(computer?.id);
-const hardware = saved && computer && tech && Astro.request.method === 'GET' ? await askOnOpening(computer.id, saved) : saved;
+const hardware = saved && computer && tech && Astro.request.method === 'GET' && !Astro.locals.live ? await askOnOpening(computer.id, saved) : saved;
 const logon = tech ? await computerLogon(computer?.id) : undefined;
 const details = [
   ['Category', asset.category],
@@ -45,7 +45,7 @@ const details = [
 ].filter(([, value]) => value);
 const others = Object.entries(statuses).filter(([key]) => key !== asset.status && key !== 'assigned' && key !== 'stock');
 ---
-<Layout title={`${asset.tag} ${asset.name}`} section="Assets">
+<Layout title={`${asset.tag} ${asset.name}`} section="Assets" live>
   <div class="columns">
     <div class="stack">
       <div class="row"><span class="plate">{asset.tag}</span><b>ID {asset.id}</b><Status asset={asset} /></div>
