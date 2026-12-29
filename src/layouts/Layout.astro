@@ -39,7 +39,7 @@ const environment = env('ENVIRONMENT_NAME');
             {links!.map(([name, href]) => <a href={href} aria-current={name === section ? 'page' : undefined}>{name}</a>)}
           </nav>
           <form class="scan" action="/scan" data-search><input name="code" aria-label="Scan a label, or type a tag, ID or serial number" placeholder="Scan, or search" autocomplete="off" required /></form>
-          <form class="who" method="post" action="/logout"><span>{user.name}</span><button>Sign out</button></form>
+          <form class="who" method="post" action="/logout"><span title={user.name}>{user.name}</span><button>Sign out</button></form>
         )}
       </div>
     </header>

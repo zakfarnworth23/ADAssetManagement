@@ -11,7 +11,7 @@ export const daysLeft = (ends: string) => Math.round((Date.parse(ends) - Date.pa
 
 export function showDaysLeft(ends: string) {
   const days = daysLeft(ends);
-  if (days < 0) return days === -1 ? 'Ended yesterday' : days > -60 ? `Ended ${-days} days ago` : 'Ended';
+  if (days < 0) return days === -1 ? 'Ended yesterday' : days > -60 ? `Ended ${-days} days ago` : days > -730 ? `Ended ${Math.floor(-days / 30.44)} months ago` : `Ended ${Math.floor(-days / 365)} years ago`;
   if (days > 730) return `${Math.floor(days / 365)} years left`;
   return days === 0 ? 'Ends today' : days === 1 ? '1 day left' : `${days} days left`;
 }

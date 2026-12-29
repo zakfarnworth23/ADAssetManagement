@@ -6,15 +6,14 @@ interface Props { assets: Asset[]; notice: number }
 const { assets, notice } = Astro.props;
 ---
 <div class="scroll">
-  <table class="stackable assets">
-    <thead><tr><th></th><th>Tag</th><th>Device</th><th>With</th><th>Serial number</th><th>Ends</th><th>Time left</th><th>Date from</th></tr></thead>
+  <table class="stackable warranties">
+    <thead><tr><th>Tag</th><th>Device</th><th>With</th><th>Serial number</th><th>Ends</th><th>Time left</th><th>Date from</th></tr></thead>
     <tbody>
       {assets.map((a) => {
         const brand = brandOf(a.manufacturer) ?? brandOf(a.name);
         const days = daysLeft(a.warranty_ends!);
         return (
           <tr>
-            <td></td>
             <td><a class="plate" href={`/assets/${encodeURIComponent(a.tag)}`}>{a.tag}</a></td>
             <td data-label="Device"><div class="device-name">{brand && <svg viewBox="0 0 24 24" role="img" aria-label={brand.name} fill={brand.colour}><path d={brand.path} /></svg>}<a href={`/assets/${encodeURIComponent(a.tag)}`}>{a.name}</a></div></td>
             <td data-label="With">{a.holder ?? <span class="none">Nobody</span>}</td>

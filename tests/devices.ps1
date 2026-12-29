@@ -58,9 +58,9 @@ Assert (-not (Get-ChildItem "$DevicesFolder\requests")) 'finished requests are c
 function Add-Stand([string]$Parent, [string]$Child, [string]$Class, [string]$End, [string]$Type) {
     $space = ([wmiclass]"\\.\${Parent}:__Namespace").CreateInstance(); $space.Name = $Child; $space.Put() | Out-Null
     if (-not $Class) { return }
-    $new = New-Object System.Management.ManagementClass "\\.\$Parent\$Child", '', $null
+    $new = [System.Management.ManagementClass]::new([System.Management.ManagementScope]::new("\\.\$Parent\$Child"), [System.Management.ManagementPath]::new(), $null)
     $new['__CLASS'] = $Class
-    $new.Properties.Add('Id', [System.Management.CimType]::String, $false); $new.Properties['Id'].Qualifiers.Add('Key', $true)
+    $new.Properties.Add('Id', [System.Management.CimType]::String, $false); $new.Properties['Id'].Qualifiers.Add('key', $true)
     $new.Properties.Add('EndDate', [System.Management.CimType]$Type, $false); $new.Put() | Out-Null
     $row = ([wmiclass]"\\.\$Parent\${Child}:$Class").CreateInstance(); $row.Id = '1'; $row.EndDate = $End; $row.Put() | Out-Null
 }
