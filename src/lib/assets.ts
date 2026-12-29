@@ -230,8 +230,8 @@ export async function nextNumber(prefix: string) {
   return (row?.n ?? 0) + 1;
 }
 
-export const isDuplicate = (error: unknown, column: 'tag' | 'hostname') =>
-  new RegExp(`unique constraint.*assets_${column}\\b`, 'i').test(String(error));
+const duplicates = { tag: /unique constraint.*assets_tag\b/i, hostname: /unique constraint.*assets_hostname\b/i };
+export const isDuplicate = (error: unknown, column: keyof typeof duplicates) => duplicates[column].test(String(error));
 const hostnameTaken = (name: Value) => new FormError(`Another asset already has the computer name ${name}.`);
 
 /** Create one asset, or several identical ones with consecutive tags. Returns the tags. */

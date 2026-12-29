@@ -36,6 +36,8 @@ const check = (statement: Statement, changed: number) => {
 };
 
 async function openSqlite(url: string): Promise<Run> {
+  // The path is DATABASE_URL, which whoever runs the server sets. Nothing a visitor sends reaches it.
+  // nosemgrep: javascript.express.file.fs-express.fs-express
   mkdirSync(dirname(url.slice(5)), { recursive: true });
   const { createClient } = await import('@libsql/client');
   const client = createClient({ url });

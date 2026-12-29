@@ -26,10 +26,10 @@ jobs:
           "tag=$tag" >> $env:GITHUB_OUTPUT
           exit 0
       - if: steps.find.outputs.tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { ref: '${{ steps.find.outputs.tag }}' }
       - if: steps.find.outputs.tag
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22 }
       - if: steps.find.outputs.tag
         run: npm ci
@@ -43,6 +43,8 @@ jobs:
           git checkout $env:GITHUB_SHA -- tests
           npm run test:iis
       - if: steps.find.outputs.tag
+        # As a variable, a tag's name can never run as a command.
+        env: { TAG: '${{ steps.find.outputs.tag }}' }
         run: |
           Compress-Archive release\* AssetDesk-Windows.zip
-          gh release upload '${{ steps.find.outputs.tag }}' AssetDesk-Windows.zip
+          gh release upload $env:TAG AssetDesk-Windows.zip
