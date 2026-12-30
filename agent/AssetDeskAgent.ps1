@@ -916,7 +916,7 @@ function Update-Agent {
     $onDC = Test-DomainController
     if ($onDC -and $policy -and $config.Share) { Publish-Policy $policy $policy $config.Share ([bool]$config.Users) }
     Write-Host "The agent is now version $Version. It reports again within two minutes."
-    if ($onDC) { Write-Host "It still runs on this domain controller, with more rights than it needs. To move it to another server as a read-only account, run it with -Setup." -ForegroundColor Yellow }
+    if ($onDC) { Write-Host "It still runs on this domain controller, with more rights than it needs. To move it to another server as a read-only account, run the same command again and type that server's name when it asks." -ForegroundColor Yellow }
 }
 
 function Uninstall-Agent {
