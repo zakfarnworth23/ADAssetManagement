@@ -3,4 +3,4 @@
 interface Props { text: string }
 const { text } = Astro.props;
 ---
-{text.split(' ').map((word, i) => <>{i > 0 && ' '}<span class:list={{ whole: word.length <= 24 }}>{word}</span></>)}
+{text.includes('-') ? text.split(' ').map((word, i) => <>{i > 0 && ' '}<span class:list={{ whole: word.length <= 24 }}>{word}</span></>) : text}
