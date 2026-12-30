@@ -1,5 +1,6 @@
 ---
 import Status from './Status.astro';
+import Words from './Words.astro';
 import type { DeviceFacts } from '../lib/agent.ts';
 import { showDate, today, type Asset } from '../lib/assets.ts';
 import { brandOf, systemOf } from '../lib/brands.ts';
@@ -26,12 +27,12 @@ const plain: Partial<Record<ColumnKey, string | number | null | undefined>> = {
 {column === 'name' ? (
   <div class="device-name">
     {brand && <svg viewBox="0 0 24 24" role="img" aria-label={brand.name} fill={brand.colour}><path d={brand.path} /></svg>}
-    <a href={`/assets/${encodeURIComponent(a.tag)}`}>{a.name}</a>
+    <a href={`/assets/${encodeURIComponent(a.tag)}`}><Words text={a.name} /></a>
   </div>
 ) : column === 'system' ? (systemName ? <span class="system">{system && <svg viewBox="0 0 24 24" role="img" aria-label={system.name} fill={system.colour}><path d={system.path} /></svg>}{systemName}</span> : <span class="none">–</span>)
 : column === 'warranty' ? (a.warranty_ends ? <span class:list={{ warn: a.warranty_ends < today() }}>{a.warranty_source === 'rule' && 'About '}{showDate(a.warranty_ends)}</span> : <span class="none">–</span>)
 : column === 'status' ? <Status asset={a} />
-: column === 'holder' ? (a.holder ?? <span class="none">Nobody</span>)
+: column === 'holder' ? (a.holder ? <Words text={a.holder} /> : <span class="none">Nobody</span>)
 : column === 'manufacturer' ? (a.manufacturer ?? data?.manufacturer ?? <span class="none">–</span>)
 : column === 'signedin' ? (facts?.user ? <span class="who-now"><span class:list={['dot', { on: facts.signedIn }]}></span>{facts.user}<span class="hidden">{facts.signedIn ? ' is signed in' : ' was last'}</span></span> : <span class="none">–</span>)
 : column === 'battery' ? (data?.battery?.health !== undefined ? <span class:list={{ warn: data.battery.health < 60 }}>{Math.min(100, Math.round(data.battery.health))}%</span> : <span class="none">–</span>)

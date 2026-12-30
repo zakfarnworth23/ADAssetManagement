@@ -45,6 +45,8 @@ const only = (category: string) => {
   return `?${next}`;
 };
 const owners = companies.filter((c) => c.owner);
+// Text that may run to two lines. Everything else is short, and stays on one.
+const wraps = new Set<ColumnKey>(['name', 'holder', 'site', 'owner', 'location', 'supplier', 'model', 'manufacturer', 'system', 'processor']);
 const headings: Record<string, string> = { leavers: 'Held by leavers', overdue: 'Overdue', warranty: 'Warranties ending soon', 'warranty-year': 'Warranties ending within a year', 'warranty-ended': 'Out of warranty', 'warranty-missing': 'No warranty date' };
 ---
 <Layout title="Assets" section="Assets" live>
@@ -98,7 +100,7 @@ const headings: Record<string, string> = { leavers: 'Held by leavers', overdue: 
               <tr>
                 <td>{tech && <input type="checkbox" name="tag" value={a.tag} aria-label={`Select ${a.tag}`} />}</td>
                 <td><a class="plate" href={`/assets/${encodeURIComponent(a.tag)}`}>{a.tag}</a></td>
-                {shown.map((key) => <td data-label={columns[key].name}><AssetCell asset={a} column={key} facts={a.hostname ? facts?.get(a.hostname.toLowerCase()) : undefined} /></td>)}
+                {shown.map((key) => <td data-label={columns[key].name} data-column={key} class:list={{ whole: !wraps.has(key) }}><AssetCell asset={a} column={key} facts={a.hostname ? facts?.get(a.hostname.toLowerCase()) : undefined} /></td>)}
               </tr>
             ))}
           </tbody>
