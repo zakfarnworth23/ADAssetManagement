@@ -8,7 +8,7 @@ import { listCompanies, listSites } from '../../lib/sites.ts';
 import { toId } from '../../lib/db.ts';
 import { can } from '../../lib/auth.ts';
 
-const PER_PAGE = 50;
+const PER_PAGE = 100;
 const { user } = Astro.locals;
 const params = Astro.url.searchParams;
 const get = (key: string) => params.get(key)?.trim().slice(0, 200) ?? '';
@@ -50,16 +50,32 @@ const wraps = new Set<ColumnKey>(['name', 'holder', 'site', 'owner', 'location',
 const headings: Record<string, string> = { leavers: 'Held by leavers', overdue: 'Overdue', warranty: 'Warranties ending soon', 'warranty-year': 'Warranties ending within a year', 'warranty-ended': 'Out of warranty', 'warranty-missing': 'No warranty date' };
 ---
 <Layout title="Assets" section="Assets" live>
-  <div class="row between">
+  <div class="row asset-head">
     <h1>{headings[filters.show] ?? (filters.supplier ? `From ${filters.supplier}` : 'Assets')}</h1>
+    {kinds.length > 1 && (
+      <nav class="kinds" aria-label="Kind of device">
+        <a href={only('')} aria-current={filters.category ? undefined : 'true'}>All</a>
+        {kinds.map((k) => <a href={only(k.category)} aria-current={k.category === filters.category ? 'true' : undefined}>{k.category} <span>{k.n}</span></a>)}
+      </nav>
+    )}
+    <details class="choose-columns">
+      <summary>Columns</summary>
+      <form method="post" action="/columns" class="stack">
+        <input type="hidden" name="back" value={params.toString()} />
+        <p>Tick what you want to see, and drag or use the arrows to change the order. This is only for you, wherever you sign in.</p>
+        <ol data-columns>
+          {choices.map((key) => (
+            <li draggable="true">
+              <label><input type="checkbox" name="column" value={key} checked={shown.includes(key)} />{columns[key].name}</label>
+              <span><button type="button" data-move="up" aria-label={`Move ${columns[key].name} earlier`}>↑</button><button type="button" data-move="down" aria-label={`Move ${columns[key].name} later`}>↓</button></span>
+            </li>
+          ))}
+        </ol>
+        <div class="row"><button class="button">Save columns</button><button class="button line" name="action" value="reset">Back to the usual ones</button></div>
+      </form>
+    </details>
     {tech && <div class="row"><a class="button line" href={`/export.csv?${params}`}>Export CSV</a><a class="button" href="/assets/new">Add asset</a></div>}
   </div>
-  {kinds.length > 1 && (
-    <nav class="kinds" aria-label="Kind of device">
-      <a href={only('')} aria-current={filters.category ? undefined : 'true'}>All</a>
-      {kinds.map((k) => <a href={only(k.category)} aria-current={k.category === filters.category ? 'true' : undefined}>{k.category} <span>{k.n}</span></a>)}
-    </nav>
-  )}
   <form class="row filters">
     <label class="field">Search<input name="q" value={filters.q} placeholder="Name, ID, serial, person or room" /></label>
     <label class="field">Status<select name="status" data-submit-on-change><option value="">Any status</option>{Object.entries(statuses).map(([key, name]) => <option value={key} selected={key === filters.status}>{name}</option>)}</select></label>
@@ -67,26 +83,10 @@ const headings: Record<string, string> = { leavers: 'Held by leavers', overdue: 
     {sites.length > 0 && <label class="field">Site<select name="site" data-submit-on-change><option value="">All sites</option>{sites.map((s) => <option value={s.id} selected={String(s.id) === filters.site}>{s.name}</option>)}<option value="none" selected={filters.site === 'none'}>No site</option></select></label>}
     {owners.length > 0 && <label class="field">Owner<select name="owner" data-submit-on-change><option value="">All owners</option>{owners.map((c) => <option value={c.id} selected={String(c.id) === filters.owner}>{c.name}</option>)}<option value="none" selected={filters.owner === 'none'}>No owner</option></select></label>}
   </form>
-  <details class="choose-columns">
-    <summary>Columns</summary>
-    <form method="post" action="/columns" class="stack">
-      <input type="hidden" name="back" value={params.toString()} />
-      <p>Tick what you want to see, and drag or use the arrows to change the order. This is only for you, wherever you sign in.</p>
-      <ol data-columns>
-        {choices.map((key) => (
-          <li draggable="true">
-            <label><input type="checkbox" name="column" value={key} checked={shown.includes(key)} />{columns[key].name}</label>
-            <span><button type="button" data-move="up" aria-label={`Move ${columns[key].name} earlier`}>↑</button><button type="button" data-move="down" aria-label={`Move ${columns[key].name} later`}>↓</button></span>
-          </li>
-        ))}
-      </ol>
-      <div class="row"><button class="button">Save columns</button><button class="button line" name="action" value="reset">Back to the usual ones</button></div>
-    </form>
-  </details>
   {assets.length === 0 ? <p>No assets match. {params.size > 0 && <a href="/assets">Show all assets</a>}</p> : (
     <form action="/labels">
       {tech && <div class="row between selection" data-selection><b>Tick assets to print their labels</b><button class="button yellow">Print labels</button></div>}
-      <div class="scroll">
+      <div class="scroll dense">
         <table class="stackable assets">
           <thead>
             <tr>

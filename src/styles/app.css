@@ -250,3 +250,24 @@ input[type='file'] { padding: 10px; }
 @media (max-width: 640px) { .ou-sites label { flex-wrap: wrap; } .ou-sites select { width: 100%; } .depth-1, .depth-2, .depth-3, .depth-4, .depth-5, .depth-6, .depth-7, .depth-8 { padding-left: 14px; } }
 .lines.cards > li.row { display: flex; }
 @media (max-width: 640px) { .assets td.whole { white-space: normal; } .assets td[data-column] { min-width: 0; } .scroll { background: none; } }
+
+/* The asset list holds as much as it can: the whole width, tight rows, and headings that stay in view. */
+@media (min-width: 641px) {
+  .top > div { max-width: none; }
+  main:has(.dense) { max-width: none; gap: 14px; padding-block: 18px 24px; }
+  .asset-head > .row { margin-left: auto; } .asset-head .choose-columns:not([open]) { padding-block: 5px 0; } .asset-head .choose-columns[open] { order: 9; flex: 1 0 100%; }
+  main:has(.dense) h1 { font-size: 30px; } main:has(.dense) .kinds a { min-height: 34px; } main:has(.dense) .selection { padding-block: 7px; }
+  main:has(.dense) .selection .button { min-height: 36px; padding-block: 4px; }
+  .dense { max-height: calc(100vh - 110px); overflow: auto; }
+  .dense .assets { font-size: 15px; border-collapse: separate; border-spacing: 0; }
+  .dense .assets th, .dense .assets td { padding: 5px 8px; line-height: 1.3; }
+  .dense .assets thead th { position: sticky; top: 0; z-index: 2; background: #fff; font-size: 13px; white-space: nowrap; }
+  .dense .assets :is(th, td):nth-child(-n + 2) { position: sticky; left: 0; z-index: 1; background: #fff; }
+  .dense .assets :is(th, td):nth-child(1) { width: 36px; min-width: 36px; } .dense .assets :is(th, td):nth-child(2) { left: 36px; }
+  .dense .assets thead th:nth-child(-n + 2) { z-index: 3; }
+  .dense .assets tbody tr:hover td { background: #faf7e8; }
+  .dense .plate { font-size: 13px; padding: 2px 6px; } .dense .chip { font-size: 13px; padding: 2px 8px; }
+  .dense .device-name { gap: 7px; } .dense .device-name svg { width: 18px; height: 18px; } .dense .system svg { width: 16px; height: 16px; } .dense .system { font-size: 15px; gap: 6px; }
+  .dense .assets td[data-column] { min-width: 0; } .dense .assets td:is([data-column='site'], [data-column='owner'], [data-column='system']) { min-width: 118px; } .dense .assets td:is([data-column='name'], [data-column='holder']) { min-width: 138px; } .dense .assets td[data-column='processor'] { min-width: 160px; }
+}
+.asset-head .kinds { margin-inline: 0; }
