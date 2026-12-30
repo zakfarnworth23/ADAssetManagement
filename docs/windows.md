@@ -17,8 +17,9 @@ It is the same command everywhere, in PowerShell as administrator:
    Group Policy for hardware details. If your forest has no key for service accounts it offers to
    create one. With more than one domain controller, that takes ten hours to be ready.
 2. **In the app**, open **Admin, Agent** and choose **New token**.
-3. **On the server you named, as a local administrator.** Your account must be able to read Active
-   Directory, but do not use a domain administrator there. It installs the Active Directory tools if
+3. **On the server you named, with a domain account that is an administrator of that server, but not a
+   domain administrator.** An account that exists only on that server can't read Active Directory. Yours
+   is used only while setting up: from then on the agent uses the service account. It installs the Active Directory tools if
    they are missing, asks for the app's address and token, and shows your domain as a tree. Tick the
    OUs whose computers belong in the register. You can change this later on the **Agent** page: the
    newest choice counts.

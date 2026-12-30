@@ -148,7 +148,7 @@ ENTRA_CLIENT_SECRET</pre><button type="button" data-copy>Copy</button></div></li
         <ol class="plain">
           <li><b>On a domain controller, as a domain administrator.</b> Say which server will run the agent. It makes the read-only account, and a Group Policy that has each computer hand in its own maker, model and hardware once a day. Nothing is installed on them.</li>
           <li><b>In your app</b>, open <a data-app="/agent" target="_blank" rel="noopener">Admin, Agent</a> and choose <b>New token</b>.</li>
-          <li><b>On the server you chose, as a local administrator.</b> When it asks for the address, type <code>https://<span data-fill="address"></span></code>, then paste the token. Tick the OUs whose computers belong in the register.</li>
+          <li><b>On the server you chose, with a domain account that is an administrator of that server, but not a domain administrator.</b> When it asks for the address, type <code>https://<span data-fill="address"></span></code>, then paste the token. Tick the OUs whose computers belong in the register.</li>
           <li>If it shows a certificate fingerprint, check that it matches the one the installer showed.</li>
         </ol>
         <details><summary>Send only some people, such as staff</summary><p>Pupils’ names are personal data, so send only what you need. Download <b>AssetDeskAgent.ps1</b> from <a href="https://github.com/zakfarnworth23/ADAssetManagement/releases/latest" target="_blank" rel="noopener">the latest release</a>, and run this instead:</p><div class="command"><pre>Unblock-File .\AssetDeskAgent.ps1

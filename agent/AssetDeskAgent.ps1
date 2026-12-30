@@ -10,7 +10,7 @@
   Run that on a domain controller first. It makes a service account that can read Active Directory
   but not change it, and the Group Policy that has computers read their own hardware details and
   hand them in. Then run it on the server that will do the reading, such as the app server. That
-  part needs a local administrator, not a domain administrator. It asks for the token from the
+  part needs a domain account that is an administrator of that server, not a domain administrator. It asks for the token from the
   Agent page and shows your domain as a tree, to tick the OUs whose computers go in the register.
 
   It runs as a scheduled task and only makes outgoing connections. The web app can ask it for one
@@ -662,7 +662,7 @@ There is an older agent on this domain controller. Does the Agent page already s
     Write-Host "`
 Next:" -ForegroundColor Green
     Write-Host '  1. In the app, open Admin, Agent and choose New token.'
-    Write-Host "  2. On $name, as a local administrator, run the same command as here. Don't sign in there as a domain administrator."
+    Write-Host "  2. On $name, run the same command as here. Sign in with a domain account that is an administrator of that server, but not a domain administrator."
     if ($here) { Write-Host "  3. When the Agent page shows $name reporting, run it here once more to remove the older agent." }
 }
 
